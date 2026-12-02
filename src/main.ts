@@ -23,7 +23,8 @@ scene.add(buildShop(), canalGarden(), district.group, weather.group, new Hemisph
 const daylight = new DirectionalLight(0xcad8ff, 1.38)
 daylight.position.set(-5, 8, 4)
 daylight.castShadow = true
-Object.assign(daylight.shadow.camera, { left: -9, right: 9, top: 8, bottom: -8, far: 30 })
+// The stair lane climbs toward the upper-left corner in light space.
+Object.assign(daylight.shadow.camera, { left: -16, right: 9, top: 19, bottom: -8, far: 30 })
 daylight.shadow.camera.updateProjectionMatrix()
 daylight.shadow.mapSize.set(2048, 2048)
 daylight.shadow.normalBias = 0.018

@@ -1,5 +1,5 @@
 import {
-  BackSide, BufferGeometry, Float32BufferAttribute, DoubleSide, ExtrudeGeometry, Group, Mesh, MeshBasicMaterial,
+  BackSide, BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, DoubleSide, ExtrudeGeometry, Group, MathUtils, Mesh, MeshBasicMaterial,
   ShaderMaterial, Shape, SphereGeometry, Vector3,
 } from 'three'
 import { lampHalo, paint, randomSource, workshop } from './art.ts'
@@ -27,60 +27,35 @@ function eveningSky() {
   return sky
 }
 
-function stairRockMaterial() {
-  const material=paint(0x6b6d64)
+function wornPlaster(color:number, foot:number, halfWidth:number, wearStrength=1) {
+  const material=paint(color)
   material.side=DoubleSide
-  material.customProgramCacheKey=()=> 'stair-rock'
+  material.customProgramCacheKey=()=> 'worn-plaster'
   material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying vec3 rockPosition;\n'+shader.vertexShader.replace(
-      '#include <project_vertex>',
-      '#include <project_vertex>\nrockPosition=(modelMatrix*vec4(transformed,1.)).xyz;')
-    shader.fragmentShader=`varying vec3 rockPosition;
-      float rockHash(vec2 p) {
-        return fract(sin(dot(p,vec2(83.41,159.25)))*4371.36);
-      }
-      float rockNoise(vec2 p) {
-        vec2 cell=floor(p), f=fract(p);
-        f=f*f*(3.-2.*f);
-        return mix(mix(rockHash(cell),rockHash(cell+vec2(1,0)),f.x),
-                   mix(rockHash(cell+vec2(0,1)),rockHash(cell+vec2(1,1)),f.x),f.y);
+    shader.uniforms.wearStrength={value:wearStrength}
+    shader.uniforms.plasterFoot={value:foot}
+    shader.uniforms.plasterHalfWidth={value:halfWidth}
+    shader.vertexShader='varying vec3 plasterPoint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\nplasterPoint=position;')
+    shader.fragmentShader=`varying vec3 plasterPoint;
+      uniform float plasterFoot, plasterHalfWidth, wearStrength;
+      float plasterHash(vec2 p){return fract(sin(dot(p,vec2(83.41,159.25)))*4371.36);}
+      float plasterNoise(vec2 p){
+        vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+        return mix(mix(plasterHash(i),plasterHash(i+vec2(1,0)),f.x),
+                   mix(plasterHash(i+vec2(0,1)),plasterHash(i+1.),f.x),f.y);
       }
     `+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
-      vec2 rockUV=vec2(rockPosition.x-.7*rockPosition.z,
-                       rockPosition.y+.12*rockPosition.z);
-      float grain=rockNoise(rockUV*26.);
-      vec2 warped=rockUV*vec2(2.4,3.3)
-        +.3*vec2(rockNoise(rockUV*8.),rockNoise(rockUV*7.+6.));
-      vec2 cell=floor(warped), local=fract(warped);
-      float closest=8., nextClosest=8., tone=0.;
-      for(int j=-1;j<=1;j++){
-        for(int i=-1;i<=1;i++){
-          vec2 offset=vec2(float(i),float(j));
-          vec2 id=cell+offset;
-          vec2 centre=offset+.18+.64*vec2(rockHash(id),rockHash(id+17.));
-          float distanceToCentre=length(local-centre);
-          if(distanceToCentre<closest){
-            nextClosest=closest;
-            closest=distanceToCentre;
-            tone=rockHash(id+3.);
-          }else{
-            nextClosest=min(nextClosest,distanceToCentre);
-          }
-        }
-      }
-      float edges=nextClosest-closest+(grain-.5)*.055;
-      float face=smoothstep(.022,.115,edges);
-      float mottling=.78+.35*rockNoise(rockUV*9.)+.17*grain;
-      diffuseColor.rgb*=mix(.47,(.72+.48*tone)*mottling,face);
-      float relief=.033*face+.010*rockNoise(rockUV*12.)+.005*grain;
-    `).replace('#include <normal_fragment_maps>',`
-      #include <normal_fragment_maps>
-      vec3 surfaceX=dFdx(-vViewPosition), surfaceY=dFdy(-vViewPosition);
-      vec3 gradientX=cross(surfaceY,normal), gradientY=cross(normal,surfaceX);
-      float determinant=dot(surfaceX,gradientX);
-      vec3 gradient=dFdx(relief)*gradientX+dFdy(relief)*gradientY;
-      normal=normalize(normal-sign(determinant)*gradient/max(abs(determinant),.00001));
+      vec2 uv=vec2(plasterPoint.x+.81*plasterPoint.z,plasterPoint.y);
+      float patches=.64*plasterNoise(uv*2.6)+.36*plasterNoise(uv*13.);
+      float height=plasterPoint.y-plasterFoot;
+      float damp=1.-smoothstep(.02,.39+.31*patches,height);
+      float corner=1.-smoothstep(.02,.35,abs(abs(plasterPoint.x)-plasterHalfWidth));
+      float worn=smoothstep(.46,.75,patches)*(.16+.38*corner+.34*damp);
+      float runoff=plasterNoise(uv*vec2(19.,1.55))*(1.-smoothstep(.0,.22,abs(plasterPoint.x-.65*plasterHalfWidth)))
+                   *smoothstep(.0,.3,height)*(1.-smoothstep(.53,.67,height));
+      diffuseColor.rgb *= (1.03-wearStrength*(.32*damp+worn+.19*runoff))*(.94+.09*patches);
     `)
   }
   return material
@@ -91,12 +66,27 @@ export function neighbourhood() {
   const p = town.part, glow = lamps.part, rand = randomSource(217)
   const timber = 0x49382e
   const bricks=[0x9b8f80,0xa69a89,0xa19588,0x998e82,0x958a80]
-  function house(x:number,y:number,z:number,w:number,d:number,h:number,balcony:boolean,entrySide:number, yaw:number) {
+  type Residence = 'waterfront' | 'veranda' | 'gallery' | 'gable' | 'ridge'
+  function house(x:number,y:number,z:number,w:number,d:number,h:number,style:Residence,entrySide:number, yaw:number) {
     const shell=workshop(), windows=workshop(0), building=new Group()
     const p=shell.part, glow=windows.part
-    const front=z+d/2, west=x-w/2, floor=h*.51, recess=balcony?.56:0
+    const balcony=style==='veranda'||style==='gallery'
+    const front=z+d/2, west=x-w/2, floor=h*.51, recess=balcony?.76:0
+    const limewash=0xcac6bb
+    const plastered=style==='waterfront'||style==='gallery'
+    const walls=plastered?wornPlaster(limewash,0,w/2,style==='waterfront'?.46:1):null
     // Continuous mortar behind staggered brick faces; the upper floor steps back over the balcony.
     for(const [bottom,height,depth] of [[y,floor,d],[y+floor,h-floor,d-recess]]){
+      if(walls){
+        // Use the house foot as the pigment origin across both storeys.
+        const geometry=new BoxGeometry(w,height,depth)
+        geometry.translate(0,bottom-y+height/2,(depth-d)/2)
+        const facade=new Mesh(geometry,walls)
+        facade.position.set(x,y,z)
+        facade.castShadow=facade.receiveShadow=true
+        building.add(facade)
+        continue
+      }
       const f=z-d/2+depth
       p('block',0x807b70,x,bottom+height/2,z-d/2+depth/2,w,height,depth)
       const rows=Math.ceil(height/.16)
@@ -114,30 +104,113 @@ export function neighbourhood() {
         }
       }
     }
-    const half=d/2+.24, pitch=.33
-    for(const side of [-1,1])
-      p('block',0x3f4750,x,y+h+half*Math.tan(pitch)/2,z+side*half/2,w+.36,.13,half/Math.cos(pitch),side*pitch)
-    const gable=new Shape()
-    gable.moveTo(-d/2,0);gable.lineTo(0,d/2*Math.tan(pitch));gable.lineTo(d/2,0);gable.closePath()
-    const cap=new Mesh(new ExtrudeGeometry(gable,{depth:w,bevelEnabled:false}),paint(0x756b5f))
-    cap.rotation.y=Math.PI/2;cap.position.set(west,y+h,z);building.add(cap)
+    const pitch={waterfront:.29,veranda:.35,gallery:.31,gable:.46,ridge:.38}[style]
+    const half=d/2+.24, ridgeY=y+h+d/2*Math.tan(pitch)
+    const roofColor=style==='waterfront'?0x475052:style==='gable'?0x505156:0x404953
+    if(style==='waterfront'){
+      const deck=y+h+.10
+      p('block',0x535759,x,deck-.10,z,w+.24,.20,d+.23)
+      p('block',0x806850,x,deck+.035,front,w+.16,.09,.15)
+      for(const end of [-1,1]){
+        const px=x+end*(w/2-.09)
+        for(const pz of [front-.18,z-d/2+.12])
+          p('block',0x71604f,px,deck+.23,pz,.05,.46,.05)
+        for(const lift of [.20,.43])
+          p('block',0x796454,px,deck+lift,z,.034,.038,d-.19)
+      }
+      p('block',0x746351,x,deck+.43,front-.18,w-.12,.036,.037)
+      const sprout=randomSource(391)
+      const greens=[0x697e50,0x7e8e57,0x859963,0x607650]
+      for(const centre of [-.80,.78]){
+        const pz=front-.42
+        p('block',0x795f49,x+centre,deck+.12,pz,1.14,.24,.46)
+        for(let j=0;j<34;j++){
+          const u=sprout()-.5, v=sprout()-.5, height=.22+.16*sprout()
+          p('stone',greens[j%greens.length],x+centre+u,deck+.26+height*.32-.14*u*u,pz+v*.37,
+            .21+.10*sprout(),height,.22,0,sprout()*6)
+        }
+      }
+    }else{
+      for(const side of [-1,1]){
+        p('block',roofColor,x,ridgeY-half*Math.tan(pitch)/2,z+side*half/2,w+.36,.13,half/Math.cos(pitch),side*pitch)
+        const courses=Math.ceil(half/.35)
+        for(let i=1;i<=courses;i++){
+          const run=i*half/courses
+          p('block',roofColor,x,ridgeY-run*Math.tan(pitch)+.060,z+side*run,w+.38,.055,.09,side*pitch)
+        }
+      }
+      p('block',0x566064,x,ridgeY+.08,z,w+.46,.13,.17)
+      const gable=new Shape()
+      gable.moveTo(-d/2,0);gable.lineTo(0,d/2*Math.tan(pitch));gable.lineTo(d/2,0);gable.closePath()
+      const cap=new Mesh(new ExtrudeGeometry(gable,{depth:w,bevelEnabled:false}),paint(0x756b5f))
+      cap.rotation.y=Math.PI/2;cap.position.set(west,y+h,z);building.add(cap)
+    }
+    if(style==='gallery'){
+      // A cross gable rises through the street-facing pitch, leaving low eaves to either side.
+      const span=w*.59, rise=.72, cx=x-w*.10, face=front+.045, depth=d*.55
+      const sill=y+h+.05, cheek=.30
+      const outline=new Shape()
+      outline.moveTo(-span/2,0);outline.lineTo(span/2,0);outline.lineTo(span/2,cheek)
+      outline.lineTo(0,cheek+rise);outline.lineTo(-span/2,cheek);outline.closePath()
+      const dormer=new Mesh(new ExtrudeGeometry(outline,{depth,bevelEnabled:false}),wornPlaster(limewash,-h,span/2))
+      dormer.position.set(cx,sill,face-depth)
+      dormer.castShadow=dormer.receiveShadow=true
+      building.add(dormer)
+      const slope=Math.atan2(rise,span/2), run=span/2+.09
+      for(const side of [-1,1])
+        p('block',roofColor,cx+side*run/2,sill+cheek+rise-run*Math.tan(slope)/2,face-depth/2+.05,
+          run/Math.cos(slope),.09,depth+.16,0,0,-side*slope)
+      for(const side of [-1,1])
+        p('block',0x986851,cx+side*run/2,sill+cheek+rise-run*Math.tan(slope)/2,face+.14,
+          run/Math.cos(slope),.085,.07,0,0,-side*slope)
+      p('block',0x866e58,cx,sill+cheek+rise+.045,face-depth/2+.05,.12,.10,depth+.21)
+    }
     const window=(wx:number,wy:number,wz:number,width:number,height:number,lit:boolean)=>{
       p('block',timber,wx,wy,wz+.037,width+.13,height+.13,.10)
       const glass=lit?glow:p
       glass('block',lit?0xb08b68:0x546479,wx,wy,wz+.10,width,height,.027)
       for(const u of [-.25,0,.25]) p('block',timber,wx+width*u,wy,wz+.13,.033,height,.035)
       p('block',timber,wx,wy-.12,wz+.13,width,.034,.036)
-      p('block',0x695448,wx,wy-height/2-.08,wz+.10,width+.22,.08,.18)
+      const reveal=style==='waterfront'?.26:.15
+      for(const end of [-1,1])
+        p('block',0x746b5e,wx+end*(width+.11)/2,wy,wz+reveal/2,.075,height+.10,reveal)
+      p('block',0x695e51,wx,wy-height/2-.08,wz+reveal/2,width+.25,.09,reveal+.10)
     }
     window(x+w*.16,y+1.12,front,w*(balcony?.22:.34),balcony?.53:.84,!balcony)
     const upperX=x-w*.13, upperFront=front-recess
+    if(style==='waterfront'){
+      const wx=x+w*.16, width=w*.34
+      p('block',0x505659,wx,y+1.72,front+.25,width+.50,.09,.57,.20)
+      for(const end of [-1,1]) p('block',timber,wx+end*width*.46,y+1.59,front+.16,.07,.08,.36,-.40)
+    }
     if(h>2.7) window(upperX,y+floor+(balcony?.79:.89),upperFront,w*(balcony?.43:.22),balcony?1.45:.68,balcony)
     if(balcony){
       const bw=w*.66, edge=front+.19
-      p('block',0x645246,upperX,y+floor,front-.12,bw,.14,.85)
-      for(const ry of [.32,.83]) p('block',timber,upperX,y+floor+ry,edge,bw,.06,.07)
-      for(let i=0;i<=10;i++) p('block',timber,upperX+(i/10-.5)*bw,y+floor+.41,edge,.047,.83,.05)
+      p('block',0x645246,upperX,y+floor,(upperFront+edge)/2,bw,.14,edge-upperFront+.12)
+      const opening=style==='gallery'?.84:0
+      for(const ry of [.32,.83]){
+        if(opening){
+          const rail=(bw-opening)/2
+          for(const side of [-1,1]) p('block',timber,upperX+side*(opening+rail)/2,y+floor+ry,edge,rail,.06,.07)
+        }else p('block',timber,upperX,y+floor+ry,edge,bw,.06,.07)
+      }
+      for(let i=0;i<=10;i++) if(!opening||Math.abs((i/10-.5)*bw)>opening/2) p('block',timber,upperX+(i/10-.5)*bw,y+floor+.41,edge,.047,.83,.05)
       for(const end of [-1,1]) p('block',timber,upperX+end*bw/2,y+floor+.83,edge-.36,.065,.06,.77)
+      for(const end of [-1,1]) p('block',timber,upperX+end*bw/2,y+(floor+h)/2,edge-.06,.085,h-floor,.085)
+      if(style==='veranda'){
+        const bx=upperX+bw*.31, blindW=bw*.30
+        for(let i=0;i<9;i++) p('block',i%3===0?0x877451:0x998362,bx,y+h-.12-i*.057,edge-.03,blindW,.051,.044)
+        for(const end of [-1,1]) p('block',0x594c39,bx+end*blindW*.32,y+h-.35,edge,.022,.53,.021)
+      }else{
+        for(const side of [-1,1]) p('block',0x756153,upperX+side*(bw+opening)/4,y+floor+.24,edge,(bw-opening)/2,.39,.065)
+        for(let i=0;i<6;i++) if(Math.abs(bw*(i/5-.48))>opening/2) p('block',timber,upperX+bw*(i/5-.48),y+floor+.24,edge+.035,.035,.39,.026)
+      }
+    }
+    if(style==='gable'){
+      // The stair-facing gable shows timber bearing on the brick below the ridge.
+      for(const side of [-1,1])
+        p('block',timber,west-.04,y+h+d*Math.tan(pitch)/4,z+side*d/4,.085,.10,d/(2*Math.cos(pitch)),side*pitch)
+      p('block',timber,west-.045,(ridgeY+y+h)/2,z,.09,ridgeY-y-h,.095)
     }
     const sideX=x+entrySide*w/2
     p('block',timber,sideX,y+.94,z,.13,1.88,.96)
@@ -165,6 +238,15 @@ export function neighbourhood() {
 
   // The inhabited stair lane rises behind the west gable. Its walls support the houses.
   const stones=[0x575b57,0x687069,0x777a70,0x656259]
+  const shade=new Color(), mistTone=new Color(0x373436)
+  function stairPigment(color:number,z:number){
+    const depth=MathUtils.smoothstep(-z,2.5,15.5)
+    shade.setHex(color)
+    shade.r*=1-.78*depth
+    shade.g*=1-.79*depth
+    shade.b*=1-.79*depth
+    return shade.lerp(mistTone,.33*MathUtils.smoothstep(-z,9,16)).getHex()
+  }
   // Narrow flights change direction on level landings. The upper flight slips behind the terrace.
   let laneX=-4.08,laneZ=-1.52,laneY=0
   const wallNoise=randomSource(871)
@@ -177,12 +259,42 @@ export function neighbourhood() {
         vertices.push(point.x,point.y,point.z)
     }
   }
+  // Recessed stone catches diffuse skylight, strongest on upward-facing treads.
+  function shelteredStone(tint:number){
+    const material=new MeshBasicMaterial({color:tint,side:DoubleSide})
+    material.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 lanePoint; varying float skyFacing;\n'+shader.vertexShader.replace(
+        '#include <project_vertex>',`#include <project_vertex>
+        vec4 site=vec4(transformed,1.);
+        vec3 faceNormal=normal;
+        #ifdef USE_INSTANCING
+          site=instanceMatrix*site;
+          faceNormal=mat3(instanceMatrix)*normal;
+        #endif
+        lanePoint=(modelMatrix*site).xyz;
+        skyFacing=abs(normalize(mat3(modelMatrix)*faceNormal).y);`)
+      shader.fragmentShader='varying vec3 lanePoint; varying float skyFacing;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+        float u=lanePoint.x+.64*lanePoint.z;
+        float strata=sin(24.*lanePoint.y+2.*sin(3.*u)+sin(9.*u));
+        float grain=sin(42.*u+sin(19.*lanePoint.y))*sin(34.*lanePoint.y+7.*u);
+        diffuseColor.rgb*=vec3(.70,.66,.65)*mix(.60,.98,skyFacing)
+          *(.98+.044*strata+.027*grain);`)
+      // The narrow lane admits little of the blue aerial haze visible across the canal.
+      shader.vertexShader=shader.vertexShader.replace('#include <fog_vertex>',
+        '#include <fog_vertex>\n#ifdef USE_FOG\nvFogDepth *= .42;\n#endif')
+    }
+    return material
+  }
+  const coveredWallVertices:number[]=[]
+  const innerFlights=workshop()
   const flights=[[12,0,1.42,2.04],[9,-.42,1.30,3.024],[10,-.67,1.24,4.464],[9,-.78,1.20,5.76]]
   const upperTreeRoot=new Vector3()
   const hollowTreeRoot=new Vector3()
   for(const [flight,[count,yaw,width,landingY]] of flights.entries()){
     const dx=-Math.sin(yaw),dz=-Math.cos(yaw)
     const rise=(landingY-laneY)/count
+    const tread=flight===0?p:innerFlights.part
     if(flight===flights.length-1){
       // The planted shoulder follows the outside of the turn, just below the nosings.
       let previous:Vector3[]=[]
@@ -213,30 +325,33 @@ export function neighbourhood() {
       const run=.30
       const x=laneX+dx*run/2,z=laneZ+dz*run/2
       laneY+=rise
-      p('block',stones[(flight+i)%4],x,(laneY-.64)/2,z,width,laneY+.64,run+.012,0,yaw)
-      p('block',0x79796e,x-dx*.11,laneY-.018,z-dz*.11,width,.038,.075,0,yaw)
+      const tintZ=Math.max(z,-5.12)
+      tread('block',stairPigment(stones[(flight+i)%4],tintZ),x,(laneY-.64)/2,z,width,laneY+.64,run+.012,0,yaw)
+      tread('block',stairPigment(0x79796e,tintZ),x-dx*.11,laneY-.018,z-dz*.11,width,.038,.075,0,yaw)
       laneX+=dx*run;laneZ+=dz*run
     }
     const landing=1.54
     laneX+=dx*landing/2;laneZ+=dz*landing/2
-    p('block',0x676765,laneX,(laneY-.68)/2,laneZ,landing,laneY+.68,landing)
+    const landingColor=stairPigment(0x676765,Math.max(laneZ,-5.12))
+    innerFlights.part('block',landingColor,laneX,(laneY-.68)/2,laneZ,landing,laneY+.68,landing)
     if(flight===0){
       // Carry the landing across the narrow reveal beneath the right-hand door.
-      p('block',0x676765,laneX+.87,laneY-.10,laneZ,.23,.20,1.29)
+      innerFlights.part('block',landingColor,laneX+.87,laneY-.10,laneZ,.23,.20,1.29)
     }
     if(flight+1<flights.length){
       const nextYaw=flights[flight+1][1]
       laneX-=Math.sin(nextYaw)*landing/2;laneZ-=Math.cos(nextYaw)*landing/2
     }
   }
+  group.add(innerFlights.finish('sheltered-stair-flights'))
   // The walls flanking the turns are occupied terraces, with roofs overlapping the far city.
-  for(const [x,z,base,w,d,h,balcony,side,yaw,brickDoorway] of [
-    [-6.69,-5.5,1.20,3.5,4.5,3.35,0,1,-.035],
-    [-1.54,-5.76,2.12,3.15,3.0,2.92,1,-1,-.075,1],
-    [-4.91,-10.62,2.88,3.35,3.05,2.90,1,1,-.29],
-    [3.86,-11.62,3.65,3.05,3.7,2.85,0,-1,.08],
-    [-1.3,-19.4,4.85,4.1,2.75,2.36,0,-1,-.18],
-  ]){
+  for(const [x,z,base,w,d,h,style,side,yaw,brickDoorway] of [
+    [-6.69,-5.5,1.20,3.5,4.5,3.35,'waterfront',1,-.035,false],
+    [-1.54,-5.76,2.12,3.15,3.0,2.92,'veranda',-1,-.075,true],
+    [-4.91,-10.62,2.88,3.35,3.05,2.90,'gallery',1,-.29,false],
+    [3.86,-11.62,3.65,3.05,3.7,2.85,'gable',-1,.08,false],
+    [-1.3,-19.4,4.85,4.1,2.75,2.36,'ridge',-1,-.18,false],
+  ] as const){
     p('block',0x535b56,x,(base-.8)/2,z,w+.36,base+.8,d+.38,0,yaw)
     const rows=Math.ceil((base+.80)/.36)
     for(let row=0;row<rows;row++) for(let j=-1;j<7;j++){
@@ -261,7 +376,25 @@ export function neighbourhood() {
       if(previous.length) joinSections(previous,row)
       previous=row
     }
-    house(x,base,z,w,d,h,Boolean(balcony),side,yaw)
+    house(x,base,z,w,d,h,style,side,yaw)
+  }
+
+  const laneWallVertexCount=rockVertices.length/3
+  // Join the rear edge of the flat terrace to the gallery's upper landing.
+  const terraceEnd=new Vector3(-5.77,4.65,-7.58)
+  const galleryEnd=new Vector3(-5.82,4.43,-9.22)
+  const span=terraceEnd.distanceTo(galleryEnd)
+  const bridgeYaw=Math.atan2(terraceEnd.x-galleryEnd.x,terraceEnd.z-galleryEnd.z)
+  for(let i=0;i<9;i++){
+    const t=(i+.5)/9, centre=terraceEnd.clone().lerp(galleryEnd,t)
+    p('block',0x776453,centre.x,centre.y-.06,centre.z,.78,.13,span/9+.008,0,bridgeYaw)
+  }
+  for(const offset of [-.37,.37]){
+    const start=terraceEnd.clone().add(new Vector3(offset,.78,0))
+    const end=galleryEnd.clone().add(new Vector3(offset,.78,0))
+    town.twig(timber,start,end,.07)
+    for(const point of [start,end])
+      p('block',timber,point.x,point.y-.39,point.z,.065,.78,.065)
   }
 
   // An irregular promontory closes the water horizon on the residential side.
@@ -280,19 +413,25 @@ export function neighbourhood() {
   const bedrock=new BufferGeometry()
   bedrock.setAttribute('position',new Float32BufferAttribute(rockVertices,3))
   bedrock.computeVertexNormals()
-  const rockMaterial=paint(0x616760)
+  const wallColors=new Float32Array(rockVertices.length)
+  const wallTone=new Color()
+  for(let v=0;v<wallColors.length;v+=3){
+    const tint=v/3<laneWallVertexCount?stairPigment(0x616760,rockVertices[v+2]):0x616760
+    wallTone.setHex(tint).toArray(wallColors,v)
+  }
+  bedrock.setAttribute('color',new Float32BufferAttribute(wallColors,3))
+  const rockMaterial=paint(0xffffff)
+  rockMaterial.vertexColors=true
   rockMaterial.side=DoubleSide
   const rock=new Mesh(bedrock,rockMaterial)
   rock.receiveShadow=true
-  const stairRockGeometry=new BufferGeometry()
-  stairRockGeometry.setAttribute('position',new Float32BufferAttribute(stairRockVertices,3))
-  stairRockGeometry.computeVertexNormals()
-  const stairRock=new Mesh(stairRockGeometry,stairRockMaterial())
-  stairRock.receiveShadow=true
-  group.add(rock,stairRock)
+  const shadedFaces=new BufferGeometry()
+  shadedFaces.setAttribute('position',new Float32BufferAttribute(coveredWallVertices.concat(stairRockVertices),3))
+  shadedFaces.computeVertexNormals()
+  group.add(rock,new Mesh(shadedFaces,shelteredStone(0x494646)))
   for(const [x,z,y] of [[-8,-24,3.4],[-4,-27,3],[1,-25,3.4]]){
     p('block',0x56625b,x,(y-1)/2,z,3.85,y+1,3.2)
-    house(x,y,z,3.6,3,2.35,false,1,-.15)
+    house(x,y,z,3.6,3,2.35,'ridge',1,-.15)
   }
 
   // Garden trees seen over the tiled roofs, with a spreading near crown and a taller rear crown.

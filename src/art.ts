@@ -89,8 +89,13 @@ export function workshop(grainStrength = 1) {
     group.name = name
     const material = paint(0xffffff, glow)
     // World-space pigment stays continuous across instanced slabs and timbers.
-    material.customProgramCacheKey = () => (wetPaving ? 'wet-stone' : 'pigment') + grainStrength + (name === 'lane-house' ? '-aged' : '') + fogDistanceScale
+    const sheltered=name==='sheltered-stair-flights'
+    material.customProgramCacheKey = () => (wetPaving ? 'wet-stone' : 'pigment') + grainStrength + (name === 'lane-house' ? '-aged' : '') + fogDistanceScale + (sheltered ? '-shade' : '')
     material.onBeforeCompile = shader => {
+      if(sheltered){
+        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',
+          '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= .06;')
+      }
       if (fogDistanceScale !== 1) {
         shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>',
           `#include <fog_vertex>\n#ifdef USE_FOG\nvFogDepth *= ${fogDistanceScale.toFixed(3)};\n#endif`)

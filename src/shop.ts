@@ -1,4 +1,4 @@
-import { Group, Mesh, TorusGeometry, PointLight, Vector3 } from 'three'
+import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, Shape, TorusGeometry, PointLight, Vector3 } from 'three'
 import { lampHalo, paint, randomSource, shapes, workshop, type Workshop } from './art.ts'
 import { door, pier, platform, seat, shop, walkway, waterLevel, windowOpening } from './layout.ts'
 import { slateRoof } from './roof.ts'
@@ -171,6 +171,47 @@ function joinery(s: Workshop, warm: Workshop) {
     b('block', beam, seat.x + dx, 0.21, seat.z + dz, 0.055, 0.42, 0.055)
 }
 
+function catEar() {
+  const outline = new Shape()
+  outline.moveTo(-.064, -.025)
+  outline.bezierCurveTo(-.036, -.048, .040, -.046, .061, -.022)
+  outline.bezierCurveTo(.065, .005, .048, .050, .043, .079)
+  outline.bezierCurveTo(.042, .089, .036, .092, .030, .087)
+  outline.bezierCurveTo(.004, .072, -.052, .030, -.064, -.025)
+  const rim = outline.getPoints(7)
+  rim.pop() // The final curve returns to the first vertex.
+  const vertices:number[] = [], colors:number[] = [], triangles:number[] = []
+  // Follow the convex back over the rolled fur rim and into the shallow ear bowl.
+  const rings = [[.01,-.033,0x524640],[.69,-.026,0x524640],[1,.005,0x69564c],
+    [.95,.022,0x997d69],[.77,.026,0xc7a38c],[.62,.014,0xbd9185],[.01,.001,0x9e726c]]
+  for(const [scale,depth,tint] of rings){
+    const pigment = new Color(tint)
+    for(const point of rim){
+      const y=.018+(point.y-.018)*scale
+      vertices.push(point.x*scale, y, depth-y*.20)
+      colors.push(pigment.r,pigment.g,pigment.b)
+    }
+  }
+  for(let ring=0;ring<rings.length-1;ring++){
+    for(let i=0;i<rim.length;i++){
+      const a=ring*rim.length+i, b=ring*rim.length+(i+1)%rim.length
+      triangles.push(a,b,b+rim.length,a,b+rim.length,a+rim.length)
+    }
+  }
+  const last=(rings.length-1)*rim.length
+  for(let i=1;i<rim.length-1;i++) triangles.push(0,i+1,i,last,last+i,last+i+1)
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position',new Float32BufferAttribute(vertices,3))
+  geometry.setAttribute('color',new Float32BufferAttribute(colors,3))
+  geometry.setIndex(triangles)
+  geometry.computeVertexNormals()
+  const material=paint(0xffffff)
+  material.vertexColors=true
+  const ear=new Mesh(geometry,material)
+  ear.castShadow=ear.receiveShadow=true
+  return ear
+}
+
 export function buildShop() {
   const world = new Group(), s = workshop(), warm = workshop(), shore = workshop()
   waterfront(shore)
@@ -193,8 +234,6 @@ export function buildShop() {
   cat.part('round', 0xbb8057, 0.21, 0.13, 0.022, 0.20, 0.18, 0.25)
   cat.part('round', cream, -0.20, 0.17, 0.055, 0.252, 0.225, 0.23)
   for (const x of [-0.29, -0.12]) {
-    cat.part('cone', patch, x, 0.289, 0.035, 0.10, 0.15, 0.073)
-    cat.part('cone', 0xca9a8d, x, 0.29, 0.062, 0.055, 0.085, 0.032)
     cat.part('round', patch, x * 0.57 - 0.091, 0.182, 0.159, 0.042, 0.009, 0.012)
   }
   cat.part('round', 0xa66a63, -0.21, 0.156, 0.172, 0.031, 0.020, 0.023)
@@ -203,6 +242,13 @@ export function buildShop() {
   cat.part('round', patch, 0.25, 0.078, 0.112, 0.10, 0.083, 0.23, 0, 0.46)
   cat.part('round', 0x916c53, 0.13, 0.072, 0.198, 0.27, 0.064, 0.076, 0, 0.16)
   const sleepingCat = cat.finish('counter-cat')
+  const rightEar=catEar(), leftEar=rightEar.clone()
+  rightEar.position.set(-.133,.249,.064)
+  leftEar.position.set(-.267,.249,.064)
+  leftEar.scale.x=-1
+  rightEar.rotation.y=.12
+  leftEar.rotation.y=-.26
+  sleepingCat.add(leftEar,rightEar)
   sleepingCat.position.set(-0.09, 0.9, 0.12)
   sleepingCat.scale.setScalar(1.19)
   // Freestanding menu easel, drawn in chalk strokes on both the board and the door plaque.

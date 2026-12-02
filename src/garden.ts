@@ -151,26 +151,56 @@ export function canalGarden() {
       stem = next
     }
   }
-  // Sweet flag emerges from the shallows; pads rest directly on the waterline.
-  for(const [x,z] of [[-5.8,-2.08],[-6.04,-2.4],[-5.62,-2.6],[-6.3,-1.4]]) {
-    planting.part('stone',0x566658,x,waterLevel-.49,z,.68,.73,.63)
-    for(let j=0;j<14;j++){
-      const angle=random()*Math.PI*2, h=.48+random()*.41
-      const base=new Vector3(x+.095*Math.cos(angle),waterLevel-.32,z+.095*Math.sin(angle))
-      const tip=base.clone().add(new Vector3(.26*Math.cos(angle),h,.26*Math.sin(angle)))
-      planting.twig(0x587456,base,tip,.019)
-      planting.part('leaf',greens[j%4],(base.x+tip.x)/2,base.y+h*.64,(base.z+tip.z)/2,
-        .065,.09,h*.73,-1.12,0,angle)
+  // Reeds rise from the water behind the western end of the stone quay.
+  const marsh=randomSource(480)
+  function reedClump(cx:number,cz:number,height:number,spread=.46,stems=22){
+    for(let i=0;i<stems;i++){
+      const a=marsh()*Math.PI*2, radius=spread*Math.sqrt(marsh())
+      const root=new Vector3(cx+Math.cos(a)*radius,waterLevel-.12,cz+Math.sin(a)*radius*.39)
+      const length=height*(.73+.27*marsh()), lean=.09+marsh()*.25
+      const tip=root.clone().add(new Vector3(Math.cos(a)*lean,length,Math.sin(a)*lean))
+      planting.twig(0x677651,root,tip,.017)
+      for(const side of [-1,1]){
+        const blade=length*.45, angle=a+side*1.2
+        const tilt=.46
+        const dx=Math.sin(tilt)*Math.sin(angle), dz=Math.sin(tilt)*Math.cos(angle)
+        planting.part('leaf',i%3?0x607953:0x829069,root.x+blade*dx/2,
+          root.y+length*.63,root.z+blade*dz/2,.073,.09,blade,
+          -Math.atan2(Math.cos(tilt),dz),Math.asin(dx),0)
+      }
+      if(i%3===0){
+        const end=tip.clone().add(new Vector3(Math.cos(a)*.09,.25,Math.sin(a)*.09))
+        planting.twig(0x95866c,tip,end,.033)
+        for(let j=1;j<=5;j++){
+          const tuft=tip.clone().lerp(end,j/6)
+          planting.part('stone',0xa1977d,tuft.x,tuft.y,tuft.z,.065,.13,.058,0,a,Math.sin(j)*.48)
+        }
+      }
     }
   }
+  reedClump(-11.95,-8.08,2.58)
+  reedClump(-10.10,-8.22,2.19)
+  // Lotus leaves gather in two pockets along the front edge and the house footing.
+  for(const [cx,cz,count] of [[-11.38,-4.12,9],[-8.61,-3.05,6]]){
+    for(let i=0;i<count;i++){
+      const a=i*2.4+marsh()*.45, r=.89*Math.sqrt(i/count)
+      const x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r*.52
+      const raised=i===0||i===4, h=raised?.22+.15*marsh():.036
+      const width=.29+.22*marsh()
+      if(raised) planting.twig(0x61734f,new Vector3(x-.05,waterLevel-.14,z),new Vector3(x,waterLevel+h,z),.016)
+      planting.part('round',i%3?0x607b60:0x758861,x,waterLevel+h,z,width,.035,width*.90,raised?.19:.025,a)
+    }
+  }
+  reedClump(-9.34,-8.87,2.04)
+  reedClump(-5.62,-2.24,2.02,.61,30)
+  const bloom=new Vector3(-11.18,waterLevel+.44,-3.98)
+  planting.twig(0x63734e,new Vector3(bloom.x-.07,waterLevel-.14,bloom.z),bloom,.018)
   for(let i=0;i<14;i++){
-    const x=-6.15-random()*.95,z=-2.4+random()*1.8
-    planting.part('round',i%2?0x647e5c:0x50765e,x,waterLevel+.014,z,.20+random()*.17,.024,.22,0,random()*3)
-    if(i%5===0) for(let j=0;j<7;j++){
-      const a=j*Math.PI*2/7
-      planting.part('round',0xe8c6c3,x+.036*Math.cos(a),waterLevel+.055,z+.036*Math.sin(a),.055,.043,.076,0,-a)
-    }
+    const inner=i>=8, a=i*(inner?Math.PI/3:Math.PI/4), r=inner?.047:.080
+    planting.part('round',inner?0xd0a5a6:0xc398a0,bloom.x+r*Math.sin(a),bloom.y+(inner?.044:0),
+      bloom.z+r*Math.cos(a),.073,inner?.12:.095,.13,-.48,a)
   }
+  planting.part('round',0xbcab78,bloom.x,bloom.y+.084,bloom.z,.066,.033,.066)
   // Ivy gathers where the eave meets the down-slope corner.
   for(let stem=0;stem<19;stem++){
     const sx=-2.43+stem*.063, length=.28+random()*.78
