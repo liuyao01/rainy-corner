@@ -49,13 +49,6 @@ pipeline {
             }
         }
 
-	stage('Approval') {
-            steps {
-                input message: "Deploy Rainy Corner build #${env.BUILD_NUMBER} to production?",
-                      ok: 'Deploy'
-            }
-        }
-
         stage('CD') {
             agent {
                 label 'deploy-lab'
