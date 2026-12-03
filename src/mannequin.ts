@@ -40,7 +40,6 @@ export function buildCharacter(seated = false) {
   const skirt = new Mesh(skirtShape, paint(navy))
   skirt.castShadow = true
   hips.add(skirt)
-  if (seated) { skirt.rotation.x = -0.62; skirt.position.z = 0.08 }
   piece(chest, 'round', skin, 0, 0.389, 0, 0.115, 0.13, 0.12)
   for (const side of [-1, 1]) {
     piece(chest, 'block', navy, side * 0.064, 0.313, 0.107, 0.079, 0.19, 0.042).rotation.z = -side * 0.63
@@ -95,9 +94,12 @@ export function buildCharacter(seated = false) {
     legs.push(leg); knees.push(knee); arms.push(arm)
   }
   let time = 0, stride = 0, blend = 0
-  function pose(dt: number, distance: number) {
+  function pose(dt: number, distance: number, sitting = seated, stroke = 0) {
     time += dt
-    if (seated) {
+    chest.rotation.x = .21 * stroke
+    skirt.rotation.x = sitting ? -.62 : 0
+    skirt.position.z = sitting ? .08 : 0
+    if (sitting) {
       hips.position.y = seat.height + 0.083
       const angle = Math.acos((hips.position.y - 0.4125) / 0.385)
       legs.forEach((leg, i) => { leg.rotation.x = -angle; knees[i].rotation.x = angle; arms[i].rotation.x = -0.48 })
@@ -116,6 +118,7 @@ export function buildCharacter(seated = false) {
       knees[i].rotation.x = (0.05 + 0.67 * Math.max(0, Math.cos(phase))) * blend
       arms[i].rotation.z = (i === 0 ? 1 : -1)*0.15*(1-blend)
       arms[i].rotation.x = 0.39 * Math.sin(phase) * blend - 0.06
+      if (i === 1) arms[i].rotation.x -= 1.23 * stroke
       // Use the lower boot's rotated elliptical sole as the ground contact.
       const shin = legs[i].rotation.x + knees[i].rotation.x
       const soleRadius = Math.hypot(0.0575 * Math.cos(shin), 0.0985 * Math.sin(shin))

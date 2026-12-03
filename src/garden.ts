@@ -1,6 +1,6 @@
 import { BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, Group, Mesh, PointLight, Vector3 } from 'three'
-import { lampHalo, paint, randomSource, workshop } from './art.ts'
-import { platform, waterLevel } from './layout.ts'
+import { lampHalo, paint, randomSource, shapes, workshop } from './art.ts'
+import { contains, platform, roofCover, shop, waterLevel } from './layout.ts'
 
 export function canalGarden() {
   const plants = workshop(), random = randomSource(7735), part = plants.part
@@ -8,6 +8,7 @@ export function canalGarden() {
   const greens = [0x456258, 0x6c8266, 0x849478, 0x48675e]
   const bark = 0x594849
   const tree = new Group(), lantern = workshop()
+  const petalSources: Vector3[] = []
   // Continuous tapered limbs with fluted bark and a crooked silhouette.
   function limb(points: number[][], base: number, tip: number) {
     const curve = new CatmullRomCurve3(points.map(([x,y,z])=>new Vector3(x,y,z)))
@@ -71,6 +72,7 @@ export function canalGarden() {
       limb([[x,y,z],[(x+tx)/2,y+.15,(z+tz)/2],[tx,ty,tz]],.061,.013)
       for(let cloud=0;cloud<6;cloud++){
         const cx=tx+(random()-.5)*1.18,cy=ty+(random()-.5)*.51,cz=tz+(random()-.5)*1.05
+        if (cloud === 0) petalSources.push(new Vector3(cx, cy, cz))
         part('stone',pink[Math.floor(random()*3)],cx,cy,cz,.29,.16,.28,0,a)
         for(let k=0;k<25;k++){
           const angle=k*2.4+random()*.3, h=(k+.5)/25*2-1,rad=Math.sqrt(1-h*h)*(.20+random()*.12)
@@ -153,30 +155,35 @@ export function canalGarden() {
   }
   // Reeds rise from the water behind the western end of the stone quay.
   const marsh=randomSource(480)
+  const reedGroups: Group[] = []
   function reedClump(cx:number,cz:number,height:number,spread=.46,stems=22){
+    const reeds = workshop()
     for(let i=0;i<stems;i++){
       const a=marsh()*Math.PI*2, radius=spread*Math.sqrt(marsh())
-      const root=new Vector3(cx+Math.cos(a)*radius,waterLevel-.12,cz+Math.sin(a)*radius*.39)
+      const root=new Vector3(Math.cos(a)*radius,0,Math.sin(a)*radius*.39)
       const length=height*(.73+.27*marsh()), lean=.09+marsh()*.25
       const tip=root.clone().add(new Vector3(Math.cos(a)*lean,length,Math.sin(a)*lean))
-      planting.twig(0x677651,root,tip,.017)
+      reeds.twig(0x677651,root,tip,.017)
       for(const side of [-1,1]){
         const blade=length*.45, angle=a+side*1.2
         const tilt=.46
         const dx=Math.sin(tilt)*Math.sin(angle), dz=Math.sin(tilt)*Math.cos(angle)
-        planting.part('leaf',i%3?0x607953:0x829069,root.x+blade*dx/2,
+        reeds.part('leaf',i%3?0x607953:0x829069,root.x+blade*dx/2,
           root.y+length*.63,root.z+blade*dz/2,.073,.09,blade,
           -Math.atan2(Math.cos(tilt),dz),Math.asin(dx),0)
       }
       if(i%3===0){
         const end=tip.clone().add(new Vector3(Math.cos(a)*.09,.25,Math.sin(a)*.09))
-        planting.twig(0x95866c,tip,end,.033)
+        reeds.twig(0x95866c,tip,end,.033)
         for(let j=1;j<=5;j++){
           const tuft=tip.clone().lerp(end,j/6)
-          planting.part('stone',0xa1977d,tuft.x,tuft.y,tuft.z,.065,.13,.058,0,a,Math.sin(j)*.48)
+          reeds.part('stone',0xa1977d,tuft.x,tuft.y,tuft.z,.065,.13,.058,0,a,Math.sin(j)*.48)
         }
       }
     }
+    const clump = reeds.finish('windblown-reeds')
+    clump.position.set(cx, waterLevel - .12, cz)
+    reedGroups.push(clump)
   }
   reedClump(-11.95,-8.08,2.58)
   reedClump(-10.10,-8.22,2.19)
@@ -229,6 +236,62 @@ export function canalGarden() {
     planting.part('flower', pink[i % 5], x, 0.009, z, 0.046, 0.055, 0.05, -Math.PI / 2, 0, random() * 6)
   }
   const garden = new Group()
-  garden.add(tree, planting.finish('hydrangeas-and-blossoms'))
-  return garden
+  garden.add(tree, ...reedGroups, planting.finish('hydrangeas-and-blossoms'))
+
+  const drift = randomSource(2911)
+  const fallingPetals = Array.from({ length: 4 }, (_, i) => {
+    const mesh = new Mesh(shapes.round, paint(pink[i]))
+    mesh.visible = false
+    garden.add(mesh)
+    return { mesh, phase: 0, speed: 0, size: 0, landed: 0 }
+  })
+  let nextPetal = 1
+  return Object.assign(garden, {
+    update(time: number, dt: number) {
+      const wind = Math.sin(time * .94) + .42 * Math.sin(time * 1.73)
+      for (const [i, reeds] of reedGroups.entries()) {
+        reeds.rotation.z = -.035 * wind - .018 * Math.sin(time * 1.21 + i)
+        reeds.rotation.x = .015 * Math.sin(time * .87 + i)
+      }
+      if (time >= nextPetal) {
+        const petal = fallingPetals.find(p => !p.mesh.visible)
+        if (petal) {
+          const source = petalSources[Math.floor(drift() * petalSources.length)]
+          petal.mesh.position.copy(source).add(tree.position)
+          petal.mesh.visible = true
+          petal.phase = drift() * Math.PI * 2
+          petal.speed = .66 + .22 * drift()
+          petal.size = .065 + .028 * drift()
+          petal.landed = 0
+        }
+        nextPetal = time + 2.1 + drift() * 1.8
+      }
+      for (const petal of fallingPetals) {
+        const { mesh, phase } = petal
+        if (!mesh.visible) continue
+        const p = mesh.position
+        if (petal.landed === 0) {
+          p.x += dt * (.16 + .16 * wind + .24 * Math.sin(time * 2.3 + phase))
+          p.z += dt * (.12 + .22 * Math.cos(time * 1.8 + phase))
+          p.y -= dt * petal.speed
+          mesh.rotation.set(.6 * Math.sin(time * 3 + phase), time + phase, time * 1.4 + phase)
+          let surface = contains(platform, p.x, p.z) ? 0 : waterLevel
+          if (contains(roofCover, p.x, p.z)) {
+            const half = (roofCover.front - roofCover.back) / 2
+            surface = shop.height + 1.07 * (1 - Math.abs(p.z - roofCover.back - half) / half)
+          }
+          if (p.y <= surface + .015) {
+            p.y = surface + .015
+            mesh.rotation.set(0, phase, 0)
+            petal.landed = 1
+          }
+        } else {
+          petal.landed += dt
+          if (petal.landed >= 2) mesh.visible = false
+        }
+        const size = petal.size * Math.min(1, Math.max(0, 2 - petal.landed))
+        mesh.scale.set(size, size * .18, size * .68)
+      }
+    },
+  })
 }

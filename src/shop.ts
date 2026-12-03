@@ -1,6 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, Shape, TorusGeometry, PointLight, Vector3 } from 'three'
 import { lampHalo, paint, randomSource, shapes, workshop, type Workshop } from './art.ts'
-import { door, pier, platform, seat, shop, walkway, waterLevel, windowOpening } from './layout.ts'
+import { crateRack, door, pier, platform, seat, shop, walkway, waterLevel, windowOpening } from './layout.ts'
 import { slateRoof } from './roof.ts'
 
 const beam = 0x493e32, plank = 0x65583e
@@ -72,11 +72,41 @@ function waterfront(s: Workshop) {
 
 }
 
+function sideDoor() {
+  const panel = workshop(), glazing = workshop()
+  const b = panel.part, w = glazing.part
+  const pivot = new Group()
+  pivot.name = 'side-door'
+  pivot.position.set(door.x, 0, door.z - door.width / 2)
+  const center = door.width / 2
+  b('block', 0x74533e, 0, 1.04, center, 0.12, 2.08, door.width)
+  w('block', 0xe8b87a, -0.067, 1.41, center, 0.018, 1.06, 0.78)
+  for (const dz of [-0.46, -0.15, 0.15, 0.46]) b('block', beam, -0.087, 1.44, center + dz, 0.05, 1.11, 0.045)
+  for (const y of [0.88, 1.25, 1.64, 1.98]) b('block', beam, -0.092, y, center, 0.05, 0.048, 0.93)
+  b('round', 0xe7bc79, -0.145, 0.96, center + 0.37, 0.074, 0.072, 0.074)
+  pivot.add(panel.finish('door-panel'), glazing.finish('door-glass', 0x3b271a))
+  return pivot
+}
+
 function joinery(s: Workshop, warm: Workshop) {
   const b = s.part, w = warm.part
   b('block', beam, 0, 1.22, shop.back, 4.8, 2.44, 0.14)
   b('block', 0x746247, shop.right, 1.22, -1.55, 0.15, 2.44, 3.1)
-  b('block', plank, 0, -0.035, -1.55, 4.8, 0.07, 3.1)
+  // Alternate the board direction in adjacent parquet squares.
+  b('block', 0x44392f, 0, -.025, -1.55, 4.8, .064, 3.1)
+  const floorTones = [0x896e53, 0x92775b, 0x84694f, 0x8d7255, 0x967b60]
+  const tileWidth = (shop.right - shop.left) / 6, tileDepth = (shop.front - shop.back) / 4
+  for (let row = 0; row < 4; row++) for (let col = 0; col < 6; col++) {
+    const alongX = (row + col) % 2 === 0
+    for (let strip = 0; strip < 3; strip++) {
+      const offset = (strip - 1) / 3
+      const x = shop.left + (col + .5 + (alongX ? 0 : offset)) * tileWidth
+      const z = shop.back + (row + .5 + (alongX ? offset : 0)) * tileDepth
+      b('block', floorTones[(row * 3 + col * 2 + strip) % floorTones.length], x, .012, z,
+        alongX ? tileWidth - .014 : (tileWidth - .014) / 3 - .002, .010,
+        alongX ? (tileDepth - .014) / 3 - .002 : tileDepth - .014)
+    }
+  }
   for (let i = 0; i < 25; i++) b('block', boards[i % 5], -2.3 + i * 0.192, 0.39, 0, 0.185, 0.78, 0.13)
   for (let i = 0; i < 16; i++) {
     const z = -0.1 - i * 0.194
@@ -89,15 +119,10 @@ function joinery(s: Workshop, warm: Workshop) {
       b('block', beam, shop.left, y, (start + end) / 2, 0.16, 0.09, end - start)
     }
   }
-  b('block', 0xab8550, 0, windowOpening.sill, 0.09, 4.65, 0.09, 0.46)
+  b('block', 0xab8550, 0, windowOpening.sill, -.02, 4.65, .09, .68)
   // A recessed, glazed entrance in the west gable, framed from sill to lintel.
-  b('block', 0x74533e, door.x, 1.04, door.z, 0.12, 2.08, door.width)
-  w('block', 0xe8b87a, door.x - 0.067, 1.41, door.z, 0.018, 1.06, 0.78)
-  for (const dz of [-0.46, -0.15, 0.15, 0.46]) b('block', beam, door.x - 0.087, 1.44, door.z + dz, 0.05, 1.11, 0.045)
-  for (const y of [0.88, 1.25, 1.64, 1.98]) b('block', beam, door.x - 0.092, y, door.z, 0.05, 0.048, 0.93)
   for (const sign of [-1, 1]) b('block', beam, door.x - 0.08, 1.07, door.z + sign * 0.57, 0.17, 2.14, 0.11)
   b('block', beam, door.x - 0.09, 2.20, door.z, 0.25, 0.15, 1.31)
-  b('round', 0xe7bc79, door.x - 0.145, 0.96, door.z + 0.37, 0.074, 0.072, 0.074)
   for (const z of [-2.64, -0.52]) {
     w('block', 0xca9e6b, shop.left, 1.55, z, 0.085, 1.29, 0.87)
     b('block', beam, shop.left - 0.063, 1.55, z, 0.055, 1.3, 0.045)
@@ -108,7 +133,9 @@ function joinery(s: Workshop, warm: Workshop) {
     b('block', beam, x - Math.sign(x) * 0.19, 2.03, 0, 0.07, 0.63, 0.12, 0, 0, -Math.sign(x) * 0.7)
   }
   // A lit rear wall, staggered shelves and individually shaped stock give both windows depth.
-  w('block', 0xc29469, 0, 1.29, -2.99, 4.51, 2.34, 0.08)
+  const interiorWood = 0xc29469
+  w('block', interiorWood, shop.right - .084, 1.29, -1.55, .024, 2.34, 2.96)
+  w('block', interiorWood, 0, 1.29, -2.99, 4.51, 2.34, 0.08)
   for (let row = 0; row < 3; row++) {
     w('block', 0xa36d3f, 0, 0.72 + row * 0.55, -2.68, 4.45, 0.08, 0.51)
     for (let i = 0; i < 16; i++) {
@@ -118,21 +145,47 @@ function joinery(s: Workshop, warm: Workshop) {
       w('pole', 0xc9a777, x, base + 0.265, -2.62, 0.10, 0.055, 0.10)
     }
   }
-  // The near return shelf remains visible underneath the eave from the high street camera.
-  for (let level = 0; level < 2; level++) {
-    const y = 1.08 + level * 0.38
-    w('block', 0x98724c, 1.19, y, -0.69, 1.65, 0.055, 0.34)
-    for (let i = 0; i < 7; i++) {
-      const x = 0.52 + i * 0.22
-      const pigment = [0x738f8b, 0xb86e4e, 0x8d985f, 0xc3a371][(level + i) % 4]
-      w('pot', pigment, x, y + 0.12, -0.68, 0.135, 0.19, 0.14)
-      w('pole', 0xc4ab77, x, y + 0.229, -0.68, 0.09, 0.032, 0.095)
+  // Two little prints above the wall shelf: the counter cat and a river fish.
+  for (const [index, z] of [-1.65, -.91].entries()) {
+    const y = 2.01, x = shop.right - .12
+    b('block', beam, x, y, z, .04, .46, .50)
+    b('block', index ? 0xb7d0c4 : 0xe5cba4, x - .024, y, z, .013, .40, .44)
+    const face = x - .039
+    if (index === 0) {
+      for (const side of [-1, 1])
+        b('cone', 0xb2815e, face, y + .073, z + side * .082, .019, .11, .102, side * .19)
+      b('round', 0xc59369, face - .009, y, z, .026, .19, .25)
+      for (const side of [-1, 1])
+        b('round', beam, face - .024, y + .012, z + side * .052, .011, .025, .020)
+      b('round', 0x975952, face - .025, y - .028, z, .012, .025, .035)
+    } else {
+      b('cone', 0xbc765b, face, y, z - .109, .022, .12, .115, Math.PI / 2)
+      b('round', 0xd89569, face - .007, y, z + .018, .028, .15, .23)
+      b('round', beam, face - .023, y + .018, z + .078, .011, .023, .023)
+      for (let n = 0; n < 2; n++)
+        b('round', 0xf0dfbb, face, y + .048 + n * .046, z + .144, .014, .026, .026)
     }
   }
-  for (const x of [0.38, 2.01]) w('block', 0x805f40, x, 1.18, -0.78, 0.05, 0.91, 0.055)
+  const rackX = (crateRack.left + crateRack.right) / 2
+  const rackZ = (crateRack.back + crateRack.front) / 2
+  const rackDepth = crateRack.front - crateRack.back
+  for (const x of [crateRack.left + .02, crateRack.right - .02])
+    for (const z of [crateRack.back + .025, crateRack.front - .025])
+      b('block', beam, x, .79, z, .04, 1.55, .05)
+  for (const height of [.07, .94, 1.48]) {
+    b('block', plank, rackX, height, rackZ, crateRack.right - crateRack.left, .055, rackDepth)
+    if (height < .1) continue
+    for (let i = 0; i < 7; i++) {
+      const z = crateRack.back + (i + .5) * rackDepth / 7
+      const tint = [0x738f8b, 0xb86e4e, 0x8d985f, 0xc3a371][(i + Math.round(height * 10)) % 4]
+      w('pot', tint, rackX, height + .123, z, .135, .19, .14)
+      w('pole', 0xc4ab77, rackX, height + .235, z, .09, .032, .095)
+    }
+  }
   for (let i = 0; i < 5; i++) {
-    w('block', 0xa67c4e, -1.79 + i * 0.33, 0.88, -1.04, 0.31, 0.44, 0.38)
-    w('block', 0x674b36, -1.79 + i * 0.33, 0.95, -0.84, 0.071, 0.029, 0.018)
+    const z = crateRack.back + (i + .5) * rackDepth / 5
+    b('block', 0xa67c4e, rackX, .3175, z, .35, .44, rackDepth / 5 - .016)
+    b('block', 0x674b36, rackX - .185, .3775, z, .024, .029, .071)
   }
   // Sliding glazed lights at the ends leave a clear serving bay in the middle.
   for(const sign of [-1,1]){
@@ -142,8 +195,8 @@ function joinery(s: Workshop, warm: Workshop) {
   }
   for(let i=0;i<4;i++){
     const x=-1.35+i*.29
-    b('pole',0xa89c84,x,1.94,-1.62,.021,.36,.021)
-    b('round',0x998c75,x,1.72,-1.62,.095,.135,.04)
+    b('pole',0xa89c84,x,1.94,-2.30,.021,.36,.021)
+    b('round',0x998c75,x,1.72,-2.30,.095,.135,.04)
   }
   for(let i=0;i<8;i++){
     const x=-1.82+i*.47
@@ -214,6 +267,8 @@ function catEar() {
 
 export function buildShop() {
   const world = new Group(), s = workshop(), warm = workshop(), shore = workshop()
+  const entrance = sideDoor()
+  world.add(entrance)
   waterfront(shore)
   joinery(s, warm)
   const b = s.part
@@ -227,28 +282,41 @@ export function buildShop() {
     b('pole', beam, x, y - 0.14, z, 0.17, 0.05, 0.17)
   }
   // A curled shop cat has its own transform for later interaction.
-  const cat = workshop()
+  const cat = workshop(), feet = workshop(), tailParts = workshop()
   const cream = 0xe4cbb0, patch = 0x413a38
-  cat.part('round', cream, 0.025, 0.14, 0, 0.58, 0.26, 0.30)
-  cat.part('round', patch, 0.094, 0.194, -0.032, 0.40, 0.20, 0.25)
-  cat.part('round', 0xbb8057, 0.21, 0.13, 0.022, 0.20, 0.18, 0.25)
+  const ribs = workshop()
+  ribs.part('round', cream, 0.025, 0.14, 0, 0.58, 0.26, 0.30)
+  ribs.part('round', patch, 0.094, 0.194, -0.032, 0.40, 0.20, 0.25)
+  ribs.part('round', 0xbb8057, 0.21, 0.13, 0.022, 0.20, 0.18, 0.25)
   cat.part('round', cream, -0.20, 0.17, 0.055, 0.252, 0.225, 0.23)
   for (const x of [-0.29, -0.12]) {
     cat.part('round', patch, x * 0.57 - 0.091, 0.182, 0.159, 0.042, 0.009, 0.012)
   }
   cat.part('round', 0xa66a63, -0.21, 0.156, 0.172, 0.031, 0.020, 0.023)
-  for (const x of [-0.255, -0.144]) cat.part('round', cream, x, 0.059, 0.155, 0.087, 0.069, 0.166)
-  cat.part('round', cream, 0.19, 0.072, 0.09, 0.185, 0.112, 0.14)
-  cat.part('round', patch, 0.25, 0.078, 0.112, 0.10, 0.083, 0.23, 0, 0.46)
-  cat.part('round', 0x916c53, 0.13, 0.072, 0.198, 0.27, 0.064, 0.076, 0, 0.16)
-  const sleepingCat = cat.finish('counter-cat')
+  for (const x of [-0.255, -0.144]) feet.part('round', cream, x, 0.059, 0.155, 0.087, 0.069, 0.166)
+  feet.part('round', cream, 0.19, 0.072, 0.09, 0.185, 0.112, 0.14)
+  feet.part('round', patch, 0.25, 0.078, 0.112, 0.10, 0.083, 0.23, 0, 0.46)
+  tailParts.part('round', 0x916c53, 0.13, 0.072, 0.198, 0.27, 0.064, 0.076, 0, 0.16)
+  const sleepingCat = new Group()
+  sleepingCat.name = 'counter-cat'
+  const head = cat.finish('cat-head'), paws = feet.finish('cat-paws')
+  const tail = tailParts.finish('cat-tail')
+  const limbs = workshop()
+  for (const x of [-.196, .185]) for (const z of [-.055, .093])
+    limbs.part('round', cream, x, .119, z, .078, .23, .076)
+  const legs = limbs.finish('cat-legs')
+  legs.visible = false
   const rightEar=catEar(), leftEar=rightEar.clone()
   rightEar.position.set(-.133,.249,.064)
   leftEar.position.set(-.267,.249,.064)
   leftEar.scale.x=-1
   rightEar.rotation.y=.12
   leftEar.rotation.y=-.26
-  sleepingCat.add(leftEar,rightEar)
+  const chest = ribs.finish('sleeping-cat-ribcage')
+  head.add(leftEar, rightEar)
+  sleepingCat.add(head, paws, tail, legs, chest)
+  let petStarted: number | undefined
+  let callCount = 0
   sleepingCat.position.set(-0.09, 0.9, 0.12)
   sleepingCat.scale.setScalar(1.19)
   // Freestanding menu easel, drawn in chalk strokes on both the board and the door plaque.
@@ -298,7 +366,45 @@ export function buildShop() {
   const glow = new Mesh(shapes.round, paint(0xffebad, 0xffc478))
   glow.scale.set(0.33, 0.15, 0.33)
   glow.position.copy(new Vector3(0.6, 2.22, -1.35))
+  const roof = slateRoof()
   world.add(shore.finish('stone-quay', 0, true), s.finish('shop-joinery'), warm.finish('window-display', 0x3b271a),
-    slateRoof(), sleepingCat, light, glow)
-  return world
+    roof, sleepingCat, light, glow)
+  return Object.assign(world, {
+    setCutaway(active: boolean) { roof.visible = !active },
+    doorHandle(target: Vector3) {
+      return entrance.localToWorld(target.set(-.145, .96, door.width / 2 + .37))
+    },
+    setDoor(angle: number) { entrance.rotation.y = angle },
+    catAnchor(target: Vector3) { return sleepingCat.localToWorld(target.set(0, .36, 0)) },
+    catResting() { return petStarted === undefined },
+    pet(time: number) {
+      if (petStarted !== undefined) return
+      petStarted = time
+      callCount = 0
+    },
+    update(time: number) {
+      const age = petStarted === undefined ? 0 : time - petStarted
+      const ease = (value: number) => {
+        const t = Math.max(0, Math.min(1, value))
+        return t * t * (3 - 2 * t)
+      }
+      const standing = ease(age / .70) * (1 - ease((age - 3.25) / .85))
+      const stretch = ease((age - .67) / .58) * (1 - ease((age - 1.78) / .55))
+      const breath = (1 - Math.cos(time * 1.55)) / 2
+      chest.scale.set(1 + .10 * stretch, 1 + .045 * breath, 1 + .025 * breath)
+      chest.position.y = .136 * standing - .026 * stretch
+      chest.rotation.z = .28 * stretch
+      head.position.set(-.052 * stretch, .14 * standing - .13 * stretch, 0)
+      legs.visible = standing > .015
+      legs.scale.y = Math.max(.02, standing)
+      tail.position.y = .14 * standing
+      tail.rotation.z = -.28 * standing
+      if (petStarted !== undefined && age >= 4.1) petStarted = undefined
+      if (callCount < 2 && age >= [2.15, 2.85][callCount]) {
+        callCount++
+        return callCount
+      }
+      return 0
+    },
+  })
 }
