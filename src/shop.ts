@@ -265,6 +265,42 @@ function catEar() {
   return ear
 }
 
+// A continuous tapered skin follows each bent limb from its socket to its paw.
+function catFurCurve(radii: number[], tint: number, guide: Vector3) {
+  const sides = 10, rings = radii.length
+  const positions = new Float32BufferAttribute(new Float32Array(rings * sides * 3), 3)
+  const indices: number[] = []
+  for (let row = 0; row < rings - 1; row++) for (let side = 0; side < sides; side++) {
+    const a = row * sides + side, b = row * sides + (side + 1) % sides
+    indices.push(a, b, a + sides, b, b + sides, a + sides)
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', positions)
+  geometry.setIndex(indices)
+  const mesh = new Mesh(geometry, paint(tint))
+  mesh.castShadow = mesh.receiveShadow = true
+  const tangent = new Vector3(), normal = new Vector3(), across = new Vector3(), point = new Vector3()
+  function bend(root: Vector3, joint: Vector3, tip: Vector3) {
+    for (let row = 0; row < rings; row++) {
+      const t = row / (rings - 1), u = 1 - t
+      point.copy(root).multiplyScalar(u*u).addScaledVector(joint, 2*u*t).addScaledVector(tip, t*t)
+      tangent.subVectors(joint, root).multiplyScalar(u).addScaledVector(tip, t).addScaledVector(joint, -t).normalize()
+      normal.crossVectors(guide, tangent).normalize()
+      across.crossVectors(tangent, normal)
+      for (let side = 0; side < sides; side++) {
+        const angle = 2 * Math.PI * side / sides
+        const x = radii[row] * Math.cos(angle), y = radii[row] * Math.sin(angle)
+        positions.setXYZ(row*sides + side, point.x + x*normal.x + y*across.x,
+          point.y + x*normal.y + y*across.y, point.z + x*normal.z + y*across.z)
+      }
+    }
+    positions.needsUpdate = true
+    geometry.computeVertexNormals()
+    geometry.computeBoundingSphere()
+  }
+  return { mesh, bend }
+}
+
 export function buildShop() {
   const world = new Group(), s = workshop(), warm = workshop(), shore = workshop()
   const entrance = sideDoor()
@@ -282,7 +318,7 @@ export function buildShop() {
     b('pole', beam, x, y - 0.14, z, 0.17, 0.05, 0.17)
   }
   // A curled shop cat has its own transform for later interaction.
-  const cat = workshop(), feet = workshop(), tailParts = workshop()
+  const cat = workshop()
   const cream = 0xe4cbb0, patch = 0x413a38
   const ribs = workshop()
   ribs.part('round', cream, 0.025, 0.14, 0, 0.58, 0.26, 0.30)
@@ -293,19 +329,33 @@ export function buildShop() {
     cat.part('round', patch, x * 0.57 - 0.091, 0.182, 0.159, 0.042, 0.009, 0.012)
   }
   cat.part('round', 0xa66a63, -0.21, 0.156, 0.172, 0.031, 0.020, 0.023)
-  for (const x of [-0.255, -0.144]) feet.part('round', cream, x, 0.059, 0.155, 0.087, 0.069, 0.166)
-  feet.part('round', cream, 0.19, 0.072, 0.09, 0.185, 0.112, 0.14)
-  feet.part('round', patch, 0.25, 0.078, 0.112, 0.10, 0.083, 0.23, 0, 0.46)
-  tailParts.part('round', 0x916c53, 0.13, 0.072, 0.198, 0.27, 0.064, 0.076, 0, 0.16)
+  for (const side of [-1, 1]) {
+    const cheek = -.208 + side * .036
+    cat.part('round', 0xf0dac0, cheek, .145, .155, .077, .050, .051)
+    for (let line = 0; line < 3; line++) {
+      const y = .149 - line * .009
+      cat.twig(0xcbb7a0, new Vector3(cheek + side*.014, y, .172),
+        new Vector3(cheek + side*(.086 + line*.005), y + .010 - line*.009, .180), .0024)
+    }
+  }
   const sleepingCat = new Group()
   sleepingCat.name = 'counter-cat'
-  const head = cat.finish('cat-head'), paws = feet.finish('cat-paws')
-  const tail = tailParts.finish('cat-tail')
-  const limbs = workshop()
-  for (const x of [-.196, .185]) for (const z of [-.055, .093])
-    limbs.part('round', cream, x, .119, z, .078, .23, .076)
-  const legs = limbs.finish('cat-legs')
-  legs.visible = false
+  const head = cat.finish('cat-head')
+  const limbs: {front: boolean; side: number; curve: ReturnType<typeof catFurCurve>; paw: Group}[] = []
+  for (const front of [true, false]) for (const side of [-1, 1]) {
+    const curve = catFurCurve(front ? [.047,.053,.049,.041,.034,.029,.024,.019] :
+      [.064,.073,.068,.056,.042,.032,.026,.020], !front && side < 0 ? patch : cream, new Vector3(0,0,1))
+    const foot = workshop()
+    foot.part('round', cream, -.014, 0, 0, .097, .046, .064)
+    for (const toe of [-1,0,1]) foot.part('round', 0xead3b8, -.043, -.004, toe*.016, .040,.029,.023)
+    const paw = foot.finish('cat-paw')
+    sleepingCat.add(curve.mesh, paw)
+    limbs.push({ front, side, curve, paw })
+  }
+  const tail = catFurCurve([.040,.043,.042,.040,.038,.036,.034,.031,.028,.024,.017,.004],
+    0x946d53, new Vector3(0,1,0))
+  sleepingCat.add(tail.mesh)
+  const socket = new Vector3(), joint = new Vector3(), ankle = new Vector3()
   const rightEar=catEar(), leftEar=rightEar.clone()
   rightEar.position.set(-.133,.249,.064)
   leftEar.position.set(-.267,.249,.064)
@@ -314,9 +364,10 @@ export function buildShop() {
   leftEar.rotation.y=-.26
   const chest = ribs.finish('sleeping-cat-ribcage')
   head.add(leftEar, rightEar)
-  sleepingCat.add(head, paws, tail, legs, chest)
+  sleepingCat.add(head, chest)
   let petStarted: number | undefined
   let callCount = 0
+  let limbsAtRest = false
   sleepingCat.position.set(-0.09, 0.9, 0.12)
   sleepingCat.scale.setScalar(1.19)
   // Freestanding menu easel, drawn in chalk strokes on both the board and the door plaque.
@@ -369,7 +420,7 @@ export function buildShop() {
   const roof = slateRoof()
   world.add(shore.finish('stone-quay', 0, true), s.finish('shop-joinery'), warm.finish('window-display', 0x3b271a),
     roof, sleepingCat, light, glow)
-  return Object.assign(world, {
+  const shopScene = Object.assign(world, {
     setCutaway(active: boolean) { roof.visible = !active },
     doorHandle(target: Vector3) {
       return entrance.localToWorld(target.set(-.145, .96, door.width / 2 + .37))
@@ -388,23 +439,44 @@ export function buildShop() {
         const t = Math.max(0, Math.min(1, value))
         return t * t * (3 - 2 * t)
       }
-      const standing = ease(age / .70) * (1 - ease((age - 3.25) / .85))
-      const stretch = ease((age - .67) / .58) * (1 - ease((age - 1.78) / .55))
+      const standing = ease(age / .90) * (1 - ease((age - 5.15) / 1.0))
+      const stretch = ease((age - .65) / .95) * (1 - ease((age - 2.28) / .78))
       const breath = (1 - Math.cos(time * 1.55)) / 2
       chest.scale.set(1 + .10 * stretch, 1 + .045 * breath, 1 + .025 * breath)
-      chest.position.y = .136 * standing - .026 * stretch
-      chest.rotation.z = .28 * stretch
-      head.position.set(-.052 * stretch, .14 * standing - .13 * stretch, 0)
-      legs.visible = standing > .015
-      legs.scale.y = Math.max(.02, standing)
-      tail.position.y = .14 * standing
-      tail.rotation.z = -.28 * standing
-      if (petStarted !== undefined && age >= 4.1) petStarted = undefined
-      if (callCount < 2 && age >= [2.15, 2.85][callCount]) {
+      chest.position.set(-.020 * stretch, .127 * standing - .047 * stretch, 0)
+      chest.rotation.z = .34 * stretch
+      if (limbsAtRest && petStarted === undefined) return 0
+      limbsAtRest = petStarted === undefined || age >= 6.15
+      chest.updateMatrix()
+      head.position.set(-.086 * stretch, .135 * standing - .132 * stretch, 0)
+      head.rotation.z = .07 * stretch
+      rightEar.rotation.z = -.09 * standing
+      leftEar.rotation.z = .08 * standing
+      // Sleeping limbs are tucked into the coat. As the hips rise, the same skin unfolds.
+      for (const {front, side, curve, paw} of limbs) {
+        const reach = ease((age - .70 - (side + 1) * .10) / .88) * (1 - ease((age - 2.35) / .75))
+        socket.set(front ? -.145 : .178, front ? .142 : .150, side * .081).applyMatrix4(chest.matrix)
+        const x = front ? -.196 - .145 * reach : .156 + .046 * standing
+        paw.position.set(x + side*.012, .023, side * (front ? .095 : .083))
+        ankle.copy(paw.position)
+        ankle.x += .015
+        ankle.y += .012
+        joint.set(front ? socket.x + .035 - .061 * reach : socket.x - .113 + .030 * standing,
+          ankle.y + (socket.y - ankle.y) * (front ? .42 : .53), socket.z + side*.034)
+        curve.bend(socket, joint, ankle)
+      }
+      socket.set(.237,.144,.025).applyMatrix4(chest.matrix)
+      joint.set(.40 + .10*standing, .067 + .49*standing, .17)
+      ankle.set(.083 + .29*standing, .051 + .45*standing, .139)
+      tail.bend(socket, joint, ankle)
+      if (petStarted !== undefined && age >= 6.15) petStarted = undefined
+      if (callCount < 2 && age >= (callCount === 0 ? 2.68 : 4.04)) {
         callCount++
         return callCount
       }
       return 0
     },
   })
+  shopScene.update(0)
+  return shopScene
 }

@@ -2,6 +2,7 @@ import {
   BackSide, BoxGeometry, BufferGeometry, Color, Float32BufferAttribute, DoubleSide, ExtrudeGeometry, Group, MathUtils, Mesh, MeshBasicMaterial,
   ShaderMaterial, Shape, SphereGeometry, Vector3,
 } from 'three'
+import { waterLevel } from './layout.ts'
 import { lampHalo, paint, randomSource, workshop } from './art.ts'
 
 
@@ -25,6 +26,36 @@ function eveningSky() {
   }))
   sky.renderOrder = -10
   return sky
+}
+
+function farBankRidge() {
+  const vertices: number[] = [], colors: number[] = [], indices: number[] = []
+  const foot = new Color(0x748595), summit = new Color(0x8291a3), pigment = new Color()
+  const segments = 128
+  for (let i = 0; i <= segments; i++) {
+    const angle = -1.86 + 3.92 * i / segments
+    const taper = MathUtils.smoothstep(i, 0, 13) * MathUtils.smoothstep(segments - i, 0, 13)
+    const relief = 4.9 + 1.75*Math.sin(5*angle) + 1.12*Math.cos(8.7*angle)
+      + .56*Math.sin(16*angle) + .19*Math.cos(33*angle)
+    const shore = 53 + 2.7*Math.cos(4*angle) + 1.2*Math.sin(9*angle)
+    for (const [offset, rise, tint] of [[-2,-1.45,0], [0,.14,.12], [3.5,relief*.44,.49], [8,relief,1]]) {
+      const radius = shore + offset
+      vertices.push(Math.sin(angle)*radius, waterLevel - 1 + (rise + 1)*taper, Math.cos(angle)*radius)
+      pigment.copy(foot).lerp(summit, tint).multiplyScalar(1 + .035*Math.sin(8.7*angle + tint))
+      colors.push(pigment.r, pigment.g, pigment.b)
+    }
+    if (i > 0) for (let row = 0; row < 3; row++) {
+      const a = (i-1)*4 + row
+      indices.push(a, a+1, a+4, a+1, a+5, a+4)
+    }
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(vertices, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  geometry.setIndex(indices)
+  const ridge = new Mesh(geometry, new MeshBasicMaterial({vertexColors:true, side:DoubleSide}))
+  ridge.name = 'far-bank-ridge'
+  return ridge
 }
 
 function wornPlaster(color:number, foot:number, halfWidth:number, wearStrength=1) {
@@ -683,7 +714,7 @@ export function neighbourhood() {
   beacon.position.set(tx,towerY(13.04),tz)
   const core=new Mesh(new SphereGeometry(.105,10,6),new MeshBasicMaterial({color:0xff6958,fog:false}))
   core.position.copy(beacon.position);group.add(beacon,core)
-  group.add(town.finish('hillside-lane-and-river-town'),lamps.finish('valley-windows',0xac7147),eveningSky())
+  group.add(town.finish('hillside-lane-and-river-town'),lamps.finish('valley-windows',0xac7147),farBankRidge(),eveningSky())
   return {group, update(time:number){
     const pulse=.28+.72*Math.pow(.5+.5*Math.cos(time*2.2),4)
     beacon.material.uniforms.diameter.value=.65+pulse*.97

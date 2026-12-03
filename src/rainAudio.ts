@@ -68,14 +68,15 @@ export function rainAudio() {
     start, shelter,
     meow(call: number) {
       if (!enabled || !context || !level || context.state !== 'running' || document.hidden) return
-      const now = context.currentTime, length = call === 1 ? .46 : .36
+      const now = context.currentTime, length = call === 1 ? 1.03 : .87
       const voice = context.createOscillator(), envelope = context.createGain()
       voice.type = 'sawtooth'
       voice.frequency.setValueAtTime(call === 1 ? 510 : 465, now)
-      voice.frequency.exponentialRampToValueAtTime(call === 1 ? 765 : 665, now + length * .32)
+      voice.frequency.exponentialRampToValueAtTime(call === 1 ? 765 : 665, now + length * .25)
       voice.frequency.exponentialRampToValueAtTime(call === 1 ? 465 : 395, now + length)
       envelope.gain.setValueAtTime(.0001, now)
       envelope.gain.exponentialRampToValueAtTime(.36, now + .055)
+      envelope.gain.exponentialRampToValueAtTime(.26, now + length * .70)
       envelope.gain.exponentialRampToValueAtTime(.0001, now + length)
       envelope.connect(level)
       const vowels = [context.createBiquadFilter(), context.createBiquadFilter()]
