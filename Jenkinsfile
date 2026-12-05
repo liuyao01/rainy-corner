@@ -3,6 +3,12 @@ pipeline {
 
     options {
         skipDefaultCheckout()
+	lock(
+            resource: 'rainy-corner-production',
+            reason: 'Rainy Corner production pipeline',
+            timeoutForAllocateResource: 1,
+            timeoutUnit: 'SECONDS'
+        )
     }
 
     stages {
