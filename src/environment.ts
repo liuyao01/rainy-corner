@@ -8,6 +8,7 @@ import { platform, roofCover, waterLevel } from './layout.ts'
 export function buildWeather() {
   const group = new Group()
   const clock = { value: 0 }
+  const rainStrength = { value: 1 }
   const water = new Reflector(new PlaneGeometry(150, 150), {
     textureWidth: 1024, textureHeight: 768, clipBias: 0.002, multisample: 0,
     shader: {
@@ -95,17 +96,17 @@ export function buildWeather() {
   lines.setAttribute('tip', new Float32BufferAttribute(ends, 1))
   const rain = new LineSegments(lines, new ShaderMaterial({
     uniforms: {
-      uTime: clock, level: { value: waterLevel }, roof: { value: [roofCover.left, roofCover.right, roofCover.back, roofCover.front] },
+      strength: rainStrength, uTime: clock, level: { value: waterLevel }, roof: { value: [roofCover.left, roofCover.right, roofCover.back, roofCover.front] },
       bank: { value: [platform.left, platform.right, platform.back, platform.front] }
     },
     transparent: true, depthWrite: false,
     vertexShader: `attribute float tip;uniform float uTime;varying vec3 p;
       void main(){float y=mod(position.y-uTime*4.8,9.)-1.4+tip;
       p=vec3(position.x+y*.056,y,position.z);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-    fragmentShader: `uniform float level;uniform vec4 roof,bank;varying vec3 p;
+    fragmentShader: `uniform float strength;uniform float level;uniform vec4 roof,bank;varying vec3 p;
       bool inside(vec4 r){return p.x>r.x && p.x<r.y && p.z>r.z && p.z<r.w;}
       void main(){if((inside(roof)&&p.y<3.33)||(inside(bank)&&p.y<0.)||p.y<level)discard;
-      gl_FragColor=vec4(.59,.70,.72,.24);}`,
+      gl_FragColor=vec4(.59,.70,.72,.24*strength);}`,
   }))
   rain.renderOrder = 2
   rain.frustumCulled = false
@@ -115,13 +116,13 @@ export function buildWeather() {
   impacts.setAttribute('center', new Float32BufferAttribute(impactCenters, 3))
   impacts.setAttribute('hitTime', new Float32BufferAttribute(impactTimes, 1))
   const waterDrops = new LineSegments(impacts, new ShaderMaterial({
-    uniforms: { uTime: clock }, transparent: true, depthWrite: false,
-    vertexShader: `attribute vec3 center; attribute float hitTime;
+    uniforms: { uTime: clock, strength: rainStrength }, transparent: true, depthWrite: false,
+    vertexShader: `uniform float strength; attribute vec3 center; attribute float hitTime;
       uniform float uTime; varying float fade;
       void main(){
         float age=mod(uTime-hitTime,9./4.8);
         float t=clamp(age/.48,0.,1.);
-        fade=(1.-t)*smoothstep(0.,.08,t);
+        fade=(1.-t)*smoothstep(0.,.08,t)*strength;
         gl_Position=projectionMatrix*viewMatrix*vec4(center+position*(.018+.14*t),1.);
       }`,
     fragmentShader: 'varying float fade;void main(){gl_FragColor=vec4(.76,.85,.85,fade*.60);}',
@@ -163,5 +164,5 @@ export function buildWeather() {
       rain.visible = drops.visible = waterDrops.visible = true
     }
   }
-  return { group, update(dt: number) { clock.value += dt } }
+  return { group, water, setMiniature(active:boolean) { rainStrength.value = active ? .10 : 1 }, update(dt: number) { clock.value += dt } }
 }

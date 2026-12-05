@@ -94,7 +94,8 @@ function wornPlaster(color:number, foot:number, halfWidth:number, wearStrength=1
 
 export function neighbourhood() {
   const group = new Group(), town = workshop(), lamps = workshop(0)
-  const p = town.part, glow = lamps.part, rand = randomSource(217)
+  let p = town.part, glow = lamps.part
+  const rand = randomSource(217)
   const timber = 0x49382e
   const bricks=[0x9b8f80,0xa69a89,0xa19588,0x998e82,0x958a80]
   type Residence = 'waterfront' | 'veranda' | 'gallery' | 'gable' | 'ridge'
@@ -265,6 +266,7 @@ export function neighbourhood() {
     building.position.set(-x,0,-z)
     const pivot=new Group(); pivot.position.set(x,0,z);pivot.rotation.y=yaw
     pivot.add(building);group.add(pivot)
+    return pivot
   }
 
   // The inhabited stair lane rises behind the west gable. Its walls support the houses.
@@ -460,11 +462,14 @@ export function neighbourhood() {
   shadedFaces.setAttribute('position',new Float32BufferAttribute(coveredWallVertices.concat(stairRockVertices),3))
   shadedFaces.computeVertexNormals()
   group.add(rock,new Mesh(shadedFaces,shelteredStone(0x494646)))
+  const upperVillage = new Group(), upperPlinths = workshop()
+  group.add(upperVillage)
   for(const [x,z,y] of [[-8,-24,3.4],[-4,-27,3],[1,-25,3.4]]){
-    p('block',0x56625b,x,(y-1)/2,z,3.85,y+1,3.2)
-    house(x,y,z,3.6,3,2.35,'ridge',1,-.15)
+    upperPlinths.part('block',0x56625b,x,(y-1)/2,z,3.85,y+1,3.2)
+    upperVillage.add(house(x,y,z,3.6,3,2.35,'ridge',1,-.15))
   }
 
+  upperVillage.add(upperPlinths.finish('upper-village-footings'))
   // Garden trees seen over the tiled roofs, with a spreading near crown and a taller rear crown.
   // Only broad roof planes and a few recessed lights survive the rain beyond the alley.
   const distantHomes=workshop(.14),distantWindows=workshop(0)
@@ -475,7 +480,9 @@ export function neighbourhood() {
       distantWindows.part('block',0xbfa994,x+w*offset,roofY-belowRoof,z+1.62,.60,.48,.035)
     }
   }
-  group.add(distantHomes.finish('rain-softened-rooftops',0,false,1.30),distantWindows.finish('distant-home-windows',0x5c4532,false,1.20))
+  const rooftopBackdrop = new Group()
+  group.add(rooftopBackdrop)
+  rooftopBackdrop.add(distantHomes.finish('rain-softened-rooftops',0,false,1.30),distantWindows.finish('distant-home-windows',0x5c4532,false,1.20))
   const foliage=randomSource(618)
   for(const [x,y,z,height,spread] of [[.55,.57,-3.65,3.94,1.04],[5.39,3.54,-13.37,4.85,.94],[1.97,3.56,-13.56,3.86,.76],
     [upperTreeRoot.x,upperTreeRoot.y,upperTreeRoot.z,2.80,.68],
@@ -498,6 +505,10 @@ export function neighbourhood() {
     }
   }
 
+  const bridgeDistrict = new Group(), cityDistrict = new Group()
+  group.add(bridgeDistrict, cityDistrict)
+  const banks = workshop(), cityBlocks = workshop(), cityLights = workshop(0)
+  p = banks.part
   // The canal continues past the tree. A single clear arch spans its distant reach.
   const arch = new Shape()
   arch.moveTo(-6,-1.4); arch.lineTo(-4.8,-1.4)
@@ -506,7 +517,7 @@ export function neighbourhood() {
   const bridge=new Mesh(new ExtrudeGeometry(arch,{depth:1.3,bevelEnabled:false,curveSegments:24}),paint(0x61687a))
   const crossing=new Group(), rails=workshop(), bridgeLights=workshop(0)
   crossing.add(bridge)
-  crossing.scale.setScalar(.74);crossing.position.set(26.4,-.1,-15.9);group.add(crossing)
+  crossing.scale.setScalar(.74);crossing.position.set(26.4,-.1,-15.9);bridgeDistrict.add(crossing)
   for(let i=0;i<=30;i++) {
     const x=-6+i*.4, y=1.58-.77*(x/6)**2
     for(const z of [0,1.3]) {
@@ -541,6 +552,9 @@ export function neighbourhood() {
     edgeX+=dx*run;edgeZ+=dz*run
   }
 
+  bridgeDistrict.add(banks.finish('bridge-banks'))
+  p = cityBlocks.part
+  glow = cityLights.part
   // A level city block meets the canal. Roof heights come from the buildings themselves.
   const streetY=-.26
   p('block',0x535f69,34,streetY-.6,-36,115,1.2,34)
@@ -556,7 +570,7 @@ export function neighbourhood() {
       return (shape,color,px,py,pz,w,h,d)=>parts(shape,color,
         x+(px-x)*c+(pz-z)*s,py,z-(px-x)*s+(pz-z)*c,w,h,d,0,yaw)
     }
-    const p=facade(office?offices.part:town.part), glow=facade(office?officeWindows.part:lamps.part)
+    const p=facade(office?offices.part:cityBlocks.part), glow=facade(office?officeWindows.part:cityLights.part)
     const tint=glass[Math.floor(cityNoise()*glass.length)]
     p('block',tint,x,y+h/2,z,w,h,d)
     const floors=Math.max(2,Math.round(h/(office?.68:.78)))
@@ -672,8 +686,8 @@ export function neighbourhood() {
   crownProfile.moveTo(-gw/2,0);crownProfile.lineTo(gw/2,0)
   crownProfile.lineTo(gw/2,2.32);crownProfile.lineTo(-gw/2,.46);crownProfile.closePath()
   const crown=new Mesh(new ExtrudeGeometry(crownProfile,{depth:gd,bevelEnabled:false}),paint(0x596e82))
-  crown.position.set(gx,gy+8,gz-gd/2);group.add(crown)
-  town.twig(0x94a5ae,new Vector3(gx-gw/2,gy+8.46,gz+gd/2),new Vector3(gx+gw/2,gy+10.32,gz+gd/2),.09)
+  crown.position.set(gx,gy+8,gz-gd/2);cityDistrict.add(crown)
+  cityBlocks.twig(0x94a5ae,new Vector3(gx-gw/2,gy+8.46,gz+gd/2),new Vector3(gx+gw/2,gy+10.32,gz+gd/2),.09)
   // Receding secondary roofs bind the clusters without filling the mast's sightline.
   for(const [x,z,w,h] of [[24,-39,2.2,5.1],[30,-41,2.5,6.2],[34,-39,2.2,5.2],
     [45.5,-41,2.6,7.0],[50,-40,2.2,5.9],[55,-42,2.7,6.4],[68,-41,2.5,6],[74,-33,2.8,6.8]]){
@@ -706,16 +720,29 @@ export function neighbourhood() {
   illuminated.traverse(object=>{
     if(object instanceof Mesh) object.material=new MeshBasicMaterial({fog:false,color:0xc4ac9b})
   })
-  group.add(illuminated)
-  group.add(offices.finish('office-facades',0,false,.80),
+  cityDistrict.add(illuminated)
+  cityDistrict.add(cityBlocks.finish('river-city'), cityLights.finish('river-city-windows',0xac7147), offices.finish('office-facades',0,false,.80),
     officeWindows.finish('office-floor-lights',0x675e50,false,.82),
     mast.finish('broadcast-tower-frame',0x292328,false,.66))
   const beacon=lampHalo(0xff5347,1.0)
   beacon.position.set(tx,towerY(13.04),tz)
   const core=new Mesh(new SphereGeometry(.105,10,6),new MeshBasicMaterial({color:0xff6958,fog:false}))
-  core.position.copy(beacon.position);group.add(beacon,core)
-  group.add(town.finish('hillside-lane-and-river-town'),lamps.finish('valley-windows',0xac7147),farBankRidge(),eveningSky())
-  return {group, update(time:number){
+  core.position.copy(beacon.position);cityDistrict.add(beacon,core)
+  const ridge = farBankRidge(), sky = eveningSky()
+  group.add(town.finish('hillside-lane-and-river-town'),lamps.finish('valley-windows',0xac7147),ridge,sky)
+  return {group, setMiniature(active:boolean) {
+    sky.visible = !active
+    rooftopBackdrop.visible = !active
+    upperVillage.position.set(active ? .7 : 0, 0, active ? 3.8 : 0)
+    bridgeDistrict.scale.setScalar(active ? .53 : 1)
+    bridgeDistrict.position.set(0, active ? -.29 : 0, active ? -1.8 : 0)
+    cityDistrict.scale.setScalar(active ? .22 : 1)
+    cityDistrict.position.set(active ? 9.55 : 0, active ? -.48 : 0, active ? -6.58 : 0)
+    ridge.material.color.setHex(active ? 0x989e9a : 0xffffff)
+    ridge.scale.set(active ? .19 : 1, active ? .48 : 1, active ? .16 : 1)
+    ridge.position.set(active ? 2 : 0, active ? -.70 : 0, active ? -17 : 0)
+    ridge.rotation.y = active ? Math.PI : 0
+  }, update(time:number){
     const pulse=.28+.72*Math.pow(.5+.5*Math.cos(time*2.2),4)
     beacon.material.uniforms.diameter.value=.65+pulse*.97
     core.material.color.setRGB(.33+.67*pulse,.08+.17*pulse,.07+.11*pulse)
