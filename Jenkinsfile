@@ -24,13 +24,18 @@ pipeline {
             stages {
                 stage('Checkout') {
                     steps {
-                        checkout scm
+                        retry(3) {
+                            checkout scm
+                        }
                     }
                 }
 
                 stage('Install Dependencies') {
                     steps {
-                        sh 'npm ci'
+                        sh 'npm ci \
+                              --fetch-retries=3 \
+                              --fetch-retry-mintimeout=10000 \
+                              --fetch-retry-maxtimeout=60000'
                     }
                 }
 
@@ -96,13 +101,29 @@ pipeline {
                 stage('Verify') {
                     steps {
                         sh '''
-                            curl -fsS --retry 5 --retry-delay 3 \
-                                --retry-all-errors --max-time 30 \
-                                https://rainy-corner-75n.pages.dev/ \
-                                -o deployed-index.html
-
-                            cmp dist/index.html deployed-index.html
-                            echo "Deployment verification passed."
+                            set -eu
+                
+                            for attempt in 1 2 3 4 5; do
+                                echo "Verification attempt: $attempt/5"
+                
+                                if curl -fsS \
+                                    --connect-timeout 10 \
+                                    --max-time 30 \
+                                    https://rainy-corner-75n.pages.dev/ \
+                                    -o deployed-index.html \
+                                    && cmp dist/index.html deployed-index.html
+                                then
+                                    echo "Deployment verification passed."
+                                    exit 0
+                                fi
+                
+                                if [ "$attempt" -lt 5 ]; then
+                                    sleep 3
+                                fi
+                            done
+                
+                            echo "Deployment verification failed after 5 attempts."
+                            exit 1
                         '''
                     }
                 }
