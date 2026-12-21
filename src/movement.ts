@@ -3,7 +3,7 @@ import { canStand, spawn } from './layout.ts'
 
 export function travellerMotion() {
   const position = new Vector2(spawn.x, spawn.z), velocity = new Vector2()
-  let yaw = 0.03
+  let yaw = -.94
   function step(input: Vector2, dt: number, doorOpen?: boolean) {
     const ease = 1 - Math.exp(-(input.lengthSq() ? 9 : 16) * dt)
     velocity.x = MathUtils.lerp(velocity.x, input.x * 1.65, ease)

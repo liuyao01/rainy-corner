@@ -16,13 +16,35 @@ import './style.css'
 
 const container = document.querySelector<HTMLElement>('#scene')!
 const hint = document.querySelector<HTMLElement>('#hint')!
+const tips = {
+  outside: [['方向键','漫步'], ['滚轮','缩放'], ['E','靠近侧门开门']],
+  open: [['方向键','漫步'], ['滚轮','缩放'], ['','侧门已打开']],
+  inside: [['方向键','走动'], ['E','靠近木椅坐下'], ['','从侧门走出']],
+  seated: [['方向键','环顾'], ['滚轮','缩放'], ['R','摸猫'], ['E','起身']],
+  table: [['拖动','旋转'], ['滚轮','缩放'], ['Esc','返回']],
+}
+let currentTip: keyof typeof tips | undefined
+function showTip(mode: keyof typeof tips) {
+  if (mode === currentTip) return
+  currentTip = mode
+  hint.replaceChildren(...tips[mode].map(([key, label]) => {
+    const item = document.createElement('span')
+    if (key) {
+      const cap = document.createElement('kbd')
+      cap.textContent = key
+      item.append(cap)
+    }
+    item.append(label)
+    return item
+  }))
+}
 const scene = new Scene()
 scene.background = new Color(0x4a6289)
 scene.fog = new Fog(0x4a6289, 14, 79)
 const weather = buildWeather()
 const district = neighbourhood()
 const shopScene = buildShop(), garden = canalGarden()
-scene.add(shopScene, garden, district.group, weather.group, new HemisphereLight(0xd4e2ff, 0x9c767f, 1.12))
+scene.add(shopScene, garden, district.group, weather.group, new HemisphereLight(0xd4e2ff, 0x9c767f, 1.03))
 const daylight = new DirectionalLight(0xcad8ff, 1.38)
 daylight.position.set(-5, 8, 4)
 daylight.castShadow = true
@@ -38,7 +60,7 @@ const view = import.meta.env.DEV ? new URLSearchParams(location.search).get('vie
 const inspection = view === 'seat' || view === 'seat-side'
 const traveller = buildCharacter(inspection)
 const model = traveller.root
-if (!inspection) model.scale.setScalar(1.21)
+if (!inspection) model.scale.setScalar(1.08)
 const motion = travellerMotion()
 model.position.set(inspection ? seat.x : spawn.x, 0, inspection ? seat.z : spawn.z)
 model.rotation.y = inspection ? seat.yaw : 0
@@ -52,30 +74,55 @@ const target = model.position.clone()
 const input = new Vector2()
 const pressed = new Set<string>()
 let distance = zoom.initial
-if (inspection) {
-  hint.textContent = view === 'seat-side' ? '尺度检查 · 座面与足底接触' : '尺度检查 · 坐姿窗外视线'
-  frameSeat(camera, view === 'seat-side')
-}
+if (inspection) frameSeat(camera, view === 'seat-side')
 let seated = false, inside = false, doorRequested = false, doorAngle = 0
 const fullSwing = Math.PI / 2
 let lookYaw = 0, lookPitch = 0, seatFov = 67
 const rain = rainAudio()
 const soundButton = document.querySelector<HTMLButtonElement>('#rain-switch')!
+const slider = document.querySelector<HTMLInputElement>('#volume')!
+const volumeLabel = document.querySelector<HTMLElement>('#volume-label')!
+const savedVolume = Number(localStorage.getItem('rainy-corner-volume'))
+let volume = savedVolume > 0 && savedVolume <= 100 ? savedVolume : 70
 let soundOn = localStorage.getItem('rainy-corner-audio') !== 'off'
 function showSoundState() {
+  const value = soundOn ? volume : 0
   soundButton.setAttribute('aria-pressed', String(soundOn))
-  soundButton.textContent = soundOn ? '声音 · 开' : '声音 · 关'
+  soundButton.title = soundOn ? '静音' : '恢复声音'
+  slider.value = String(value)
+  slider.style.setProperty('--fill', value + '%')
+  slider.setAttribute('aria-valuetext', value + '%')
+  volumeLabel.textContent = value + '%'
+  // Preserve the original mix at 70%, with headroom for quieter speakers.
+  rain.setVolume(volume / 70)
 }
 showSoundState()
 if (!soundOn) rain.setEnabled(false, inside)
-soundButton.addEventListener('click', () => {
-  soundOn = !soundOn
-  rain.setEnabled(soundOn, inside)
-  localStorage.setItem('rainy-corner-audio', soundOn ? 'on' : 'off')
+function changeSound(enabled: boolean) {
+  const changed = soundOn !== enabled
+  soundOn = enabled
   showSoundState()
+  if (changed) rain.setEnabled(soundOn, inside)
+  localStorage.setItem('rainy-corner-audio', soundOn ? 'on' : 'off')
+}
+soundButton.addEventListener('click', () => changeSound(!soundOn))
+let beforeDrag: number | undefined
+slider.addEventListener('pointerdown', () => { beforeDrag = volume })
+slider.addEventListener('input', () => {
+  const value = slider.valueAsNumber
+  volume = value || beforeDrag || volume
+  localStorage.setItem('rainy-corner-volume', String(volume))
+  changeSound(value > 0)
 })
+slider.addEventListener('focus', resetInput)
+function finishDrag() {
+  beforeDrag = undefined
+  slider.blur()
+}
+slider.addEventListener('pointercancel', finishDrag)
+slider.addEventListener('pointerup', finishDrag)
 function startAudio(event: Event) {
-  if (soundOn && event.target !== soundButton) rain.start(inside)
+  if (soundOn && !soundButton.contains(event.target as Node)) rain.start(inside)
 }
 window.addEventListener('pointerdown', startAudio)
 window.addEventListener('keydown', startAudio)
@@ -137,14 +184,14 @@ function interact() {
     model.scale.setScalar(1)
     traveller.pose(0, 0, true)
   } else {
-    model.scale.setScalar(1.21)
+    model.scale.setScalar(1.08)
     model.position.set(motion.position.x, 0, motion.position.y)
   }
 }
 let strokeStarted = -10
 function petCat() {
   if (!shopScene.catResting()) return
-  shopScene.pet(ambientTime)
+  shopScene.pet(ambientTime, model.position)
   strokeStarted = ambientTime
   motion.velocity.set(0, 0)
 }
@@ -152,30 +199,72 @@ action.addEventListener('click', () => { interact(); action.blur() })
 const tableButton = document.querySelector<HTMLButtonElement>('#table-switch')!
 let tabletop: ReturnType<typeof createSandtable> | undefined
 let viewingTable = false
-let savedHint = ''
-function toggleTable() {
-  resetInput()
-  viewingTable = !viewingTable
-  weather.setMiniature(viewingTable)
-  if (viewingTable) {
-    tabletop ??= createSandtable(scene, renderer, weather.water, [shopScene, garden, district.group])
-    savedHint = hint.textContent ?? ''
-    tabletop.enter(camera)
-    district.setMiniature(true)
-    model.visible = true
-    shopScene.setCutaway(false)
-    action.hidden = true
-    hint.textContent = '拖动旋转　·　滚轮缩放　·　Esc 返回'
-  } else {
-    tabletop!.leave()
-    district.setMiniature(false)
-    model.visible = inspection || !seated
-    shopScene.setCutaway(inside && !seated)
-    hint.textContent = savedHint
+let returning = false
+let fadingFrame: HTMLCanvasElement | undefined
+function showSceneTip() {
+  if (inspection) {
+    currentTip = undefined
+    hint.textContent = view === 'seat-side' ? '尺度检查 · 座面与足底接触' : '尺度检查 · 坐姿窗外视线'
+    return
   }
-  tableButton.textContent = viewingTable ? '返回场景' : '沙盘'
+  showTip(seated ? 'seated' : inside ? 'inside' : doorRequested ? 'open' : 'outside')
+}
+showSceneTip()
+function toggleTable() {
+  if (returning) return
+  resetInput()
+  if (viewingTable) {
+    returning = true
+    tabletop!.returnTo(camera)
+    return
+  }
+  fadingFrame?.remove()
+  viewingTable = true
+  weather.setMiniature(true)
+  tabletop ??= createSandtable(scene, renderer, weather.water, [shopScene, garden, district.group])
+  tabletop.enter(camera)
+  district.setMiniature(true)
+  model.visible = true
+  shopScene.setCutaway(false)
+  action.hidden = true
+  showTip('table')
+  updateTableButton()
+}
+function updateTableButton() {
+  tableButton.querySelector('span')!.textContent = viewingTable ? '返回场景' : '沙盘'
   tableButton.setAttribute('aria-pressed', String(viewingTable))
   container.classList.toggle('orbit', viewingTable)
+}
+function finishReturn() {
+  // Both worlds now share the exact same camera. Only dissolve the scenery.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const frame = document.createElement('canvas')
+    frame.width = renderer.domElement.width
+    frame.height = renderer.domElement.height
+    frame.getContext('2d')?.drawImage(renderer.domElement,0,0)
+    // Stay transparent even if the animation finishes before cleanup runs.
+    frame.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0'
+    container.append(frame)
+    fadingFrame = frame
+  }
+  tabletop!.leave()
+  weather.setMiniature(false)
+  district.setMiniature(false)
+  model.visible = inspection || !seated
+  shopScene.setCutaway(inside && !seated)
+  viewingTable = returning = false
+  showSceneTip()
+  updateTableButton()
+  renderer.render(scene,camera)
+  const frame = fadingFrame
+  if (frame?.isConnected) {
+    const fade = frame.animate([{opacity:1}, {opacity:0}],
+      {duration:180, easing:'ease-in-out', fill:'both'})
+    fade.onfinish = fade.oncancel = () => {
+      frame.remove()
+      if (fadingFrame === frame) fadingFrame = undefined
+    }
+  }
 }
 tableButton.addEventListener('click', toggleTable)
 function resize() {
@@ -196,6 +285,10 @@ document.addEventListener('visibilitychange', resetInput)
 window.addEventListener('keydown', event => {
   if (viewingTable) {
     if (event.key === 'Escape' && !event.repeat) toggleTable()
+    return
+  }
+  if (event.target === slider) {
+    if (event.key === 'Escape') slider.blur()
     return
   }
   if (!inspection && seated && event.code === 'KeyR' && !event.repeat) petCat()
@@ -223,9 +316,8 @@ resize()
 renderer.setAnimationLoop((now: number) => {
   const dt = previous === undefined ? 0 : Math.min((now - previous) / 1000, 0.05)
   previous = now
-  if (viewingTable && tabletop) {
-    tabletop.update(dt, camera.aspect)
-  } else {
+  const finishTable = viewingTable && tabletop?.update(dt, camera.aspect)
+  if (!viewingTable) {
     const horizontal = Number(pressed.has('ArrowRight')) - Number(pressed.has('ArrowLeft'))
     const vertical = Number(pressed.has('ArrowUp')) - Number(pressed.has('ArrowDown'))
     if (!doorRequested && doorAngle > 0 && inDoorSwing(motion.position.x, motion.position.y)) doorRequested = true
@@ -294,9 +386,7 @@ renderer.setAnimationLoop((now: number) => {
         action.style.left = (handle.x + 1) * 50 + '%'
         action.style.top = (1 - handle.y) * 50 + '%'
       }
-      hint.textContent = seated ? '方向键环顾　·　滚轮缩放　·　R 摸猫　·　E 起身' : inside
-        ? '方向键走动　·　靠近窗边木椅可坐下　·　从侧门走出'
-        : doorRequested ? '方向键漫步　·　滚轮缩放　·　侧门已打开' : '方向键漫步　·　滚轮缩放　·　靠近小铺侧门可开门'
+      showSceneTip()
     }
   }
   district.update(now / 1000)
@@ -305,5 +395,10 @@ renderer.setAnimationLoop((now: number) => {
   if (call) rain.meow(call)
   garden.update(ambientTime, dt)
   weather.update(dt)
-  renderer.render(scene, viewingTable && tabletop ? tabletop.camera : camera)
+  if (returning && inside && tabletop && tabletop.camera.position.distanceToSquared(camera.position) < 16) {
+    shopScene.setCutaway(!seated)
+    model.visible = !seated
+  }
+  renderer.render(scene, viewingTable && tabletop && !finishTable ? tabletop.camera : camera)
+  if (finishTable) finishReturn()
 })
