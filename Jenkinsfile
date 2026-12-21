@@ -27,6 +27,16 @@ pipeline {
                         retry(3) {
                             checkout scm
                         }
+                        script {
+                            env.SOURCE_COMMIT = sh(
+                                script: 'git rev-parse HEAD',
+                                returnStdout: true
+                            ).trim()
+                
+                            currentBuild.description = "Commit: ${env.SOURCE_COMMIT.take(8)}"
+                
+                            echo "Source commit: ${env.SOURCE_COMMIT}"
+                        }
                     }
                 }
 
@@ -53,7 +63,16 @@ pipeline {
 
                 stage('Archive & Stash') {
                     steps {
-                        archiveArtifacts artifacts: 'dist/**', fingerprint: true
+                        writeFile file: 'build-info.txt', text: """\
+                            Git Commit: ${env.SOURCE_COMMIT}
+                            Jenkins Job: ${env.JOB_NAME}
+                            Jenkins Build: ${env.BUILD_NUMBER}
+                            Build URL: ${env.BUILD_URL}
+                        """.stripIndent()
+                        
+                        archiveArtifacts artifacts: 'dist/**,build-info.txt', 
+                                         fingerprint: true
+                        
                         stash name: 'site-package', includes: 'dist/**'
                     }
                 }
@@ -92,7 +111,9 @@ pipeline {
                             sh '''
                                 npx --yes wrangler@4.170.0 pages deploy dist \
                                     --project-name=rainy-corner \
-                                    --branch=main
+                                    --branch=main \
+                                    --commit-hash="$SOURCE_COMMIT" \
+                                    --commit-message="$JOB_NAME #$BUILD_NUMBER"
                             '''
                         }
                     }
