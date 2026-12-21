@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Box3, PerspectiveCamera, Raycaster, Vector2, Vector3 } from 'three'
+import { Box3, Mesh, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3 } from 'three'
 import { exteriorFov, frameExterior, frameSeat, zoom } from '../src/camera.ts'
 import { buildWeather } from '../src/environment.ts'
 import { canStand, clearance, pier, seat, spawn, walkway } from '../src/layout.ts'
 import { buildCharacter } from '../src/mannequin.ts'
 import { travellerMotion } from '../src/movement.ts'
 import { buildShop } from '../src/shop.ts'
+import { createSandtable } from '../src/sandtable.ts'
+
+test('sandtable returns only when the original camera framing is restored', () => {
+  const domElement = Object.assign(new EventTarget(), {
+    ownerDocument: new EventTarget(), style: {}, getRootNode() { return this },
+  })
+  const table = createSandtable(new Scene(), {domElement}, new Mesh(), [])
+  const camera = new PerspectiveCamera(exteriorFov, 1.6, .05, 165)
+  frameExterior(camera, new Vector3(spawn.x, 0, spawn.z), zoom.initial)
+  const previous = globalThis.matchMedia
+  try {
+    for (const [frames, reduced] of [[70, false], [10, false], [1, true]]) {
+      globalThis.matchMedia = () => ({matches: reduced})
+      table.enter(camera)
+      for (let i = 0; i < frames; i++) table.update(1/60, camera.aspect)
+      if (frames === 70) {
+        table.camera.position.set(14, 10, -70)
+        table.camera.lookAt(4, 1, -9)
+      }
+      table.returnTo(camera)
+      let done = table.update(0, camera.aspect)
+      assert.equal(done, reduced)
+      for (let i = 0; !done && i < 90; i++) done = table.update(1/60, camera.aspect)
+      assert.ok(done)
+      assert.ok(table.camera.position.distanceTo(camera.position) < 1e-6)
+      assert.ok(table.camera.quaternion.angleTo(camera.quaternion) < 1e-6)
+      assert.equal(table.camera.fov, camera.fov)
+      assert.equal(table.camera.view.offsetY, 0)
+      table.leave()
+    }
+  } finally {
+    if (previous) globalThis.matchMedia = previous
+    else delete globalThis.matchMedia
+  }
+})
 
 test('the quay joins the dock, with the shop walls and the canal outside the walkable area', () => {
   for (let x = spawn.x; x >= walkway.left + 0.23; x -= 0.05) assert.ok(canStand(x, spawn.z))
@@ -67,7 +102,7 @@ test('zoom keeps the spawn and dock traveller in frame at desktop aspect ratios'
     for (const [x,z] of [[spawn.x,spawn.z],[-5.45,0],[3.7,1.32],[(pier.left+pier.right)/2,pier.front-clearance]]) {
       frameExterior(camera,new Vector3(x,0,z),distance)
       camera.updateMatrixWorld()
-      for (const y of [0,1.82]) {
+      for (const y of distance < 3.7 ? [.86,1.67] : [0,1.82]) {
         const screen=new Vector3(x,y,z).project(camera)
         assert.ok(Math.abs(screen.x)<1 && Math.abs(screen.y)<1,`clipped at ${x}, ${distance}, ${aspect}`)
       }
@@ -75,7 +110,7 @@ test('zoom keeps the spawn and dock traveller in frame at desktop aspect ratios'
   }
 })
 
-test('seated inspection clears the hat, counter and banks and reaches the water', () => {
+test('seated inspection clears the avatar, counter and banks and reaches the water', () => {
   const actor=buildCharacter(true).root
   actor.position.set(seat.x,0,seat.z)
   actor.updateMatrixWorld(true)
@@ -90,9 +125,9 @@ test('seated inspection clears the hat, counter and banks and reaches the water'
   assert.equal(hit?.object.name,'canal-water')
 })
 
-test('the V2 opening frames the student left of the counter and keeps the waterside corner visible', () => {
+test('the wide view frames the student left of the counter and keeps the waterside corner visible', () => {
   const camera = new PerspectiveCamera(exteriorFov, 16/9, 0.05, 165)
-  frameExterior(camera, new Vector3(spawn.x, 0, spawn.z), zoom.initial)
+  frameExterior(camera, new Vector3(spawn.x, 0, spawn.z), 11.5)
   camera.updateMatrixWorld()
   function screen(x, y, z) {
     const p = new Vector3(x,y,z).project(camera)
@@ -104,4 +139,14 @@ test('the V2 opening frames the student left of the counter and keeps the waters
   assert.ok(girl > .23 && girl < .33 && feet > .74 && feet < .86)
   assert.ok(head > .38 && head < .51)
   assert.ok(bank > .78 && bank < .94 && edge > .55 && edge < .73)
+})
+
+test('the opening frames the head and thighs while cropping the feet', () => {
+  const camera = new PerspectiveCamera(exteriorFov, 16/9, .05, 165)
+  frameExterior(camera, new Vector3(spawn.x, 0, spawn.z), zoom.initial)
+  camera.updateMatrixWorld()
+  const projectedY = y => new Vector3(spawn.x, y, spawn.z).project(camera).y
+  assert.ok(projectedY(1.71) < 1 && projectedY(1.71) > .65)
+  assert.ok(projectedY(.70) > -1 && projectedY(.70) < -.65)
+  assert.ok(projectedY(0) < -1)
 })

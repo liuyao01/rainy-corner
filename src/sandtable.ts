@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Float32BufferAttribute, CircleGeometry, Color, CylinderGeometry, Fog, Group, LatheGeometry, Material,
-  MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane,
+  MathUtils, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane,
   PlaneGeometry, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -66,44 +66,59 @@ function hillsideRelief() {
 function displayStand() {
   const stand = new Group()
   stand.position.set(cx, 0, cz)
+  // Rounded porcelain shell, mint trim and a blue-green waterline.
   const profile = [
-    [0, -3.35], [19.83, -3.35], [20.17, -3.18], [20.39, -2.95],
-    [20.39, -2.23], [20.30, -2.12], [20.30, -2], [20.20, -1.90], [0, -1.90],
+    [0,-3.04], [19.78,-3.04], [20.02,-3.01], [20.24,-2.91],
+    [20.39,-2.74], [20.44,-2.56], [20.44,-2.20], [20.40,-2.06],
+    [20.30,-1.95], [20.14,-1.90], [0,-1.90],
   ]
-  const walnut = new MeshStandardMaterial({color: 0x72503f, roughness: .62})
-  walnut.onBeforeCompile = shader => {
-    shader.vertexShader = 'varying vec3 woodPoint;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n woodPoint=position;')
-    shader.fragmentShader = 'varying vec3 woodPoint;\n' + shader.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\n diffuseColor.rgb *= .94 + .06*sin(48.*woodPoint.y+1.3*sin(.6*woodPoint.x)+sin(.8*woodPoint.z));')
+  const porcelain = new MeshStandardMaterial({
+    color: 0xf5f9ff, roughness: .38, emissive: 0x858ba1,
+  })
+  stand.add(new Mesh(new LatheGeometry(profile.map(([r,y]) => new Vector2(r,y)), 160), porcelain))
+  function rim(r: number, bottom: number, top: number, material: Material) {
+    const ring = new Mesh(new CylinderGeometry(r,r,top-bottom,160,1,true),material)
+    ring.position.y = (bottom+top)/2
+    stand.add(ring)
   }
-  const body = new Mesh(new LatheGeometry(profile.map(([r,y]) => new Vector2(r,y)), 128), walnut)
-  stand.add(body)
-  function band(r: number, y: number, height: number, color: number, metalness: number) {
-    const band = new Mesh(new CylinderGeometry(r,r,height,128), new MeshStandardMaterial({color, metalness, roughness:.45}))
-    band.position.y = y
-    stand.add(band)
-  }
-  band(20.405, -2.37, .055, 0xc5a574, .48)
-  band(20.33, -2.06, .045, 0xab8255, .42)
-  // The dark reservoir wall meets the water surface at its lip.
-  const reservoir = new Mesh(new CylinderGeometry(radius,radius,waterLevel + 1.91,128,1,true),
-    new MeshStandardMaterial({color:0x405b60, roughness:.66}))
-  reservoir.position.y = (waterLevel - 1.91) / 2
-  stand.add(reservoir)
-  const floor = new Mesh(new PlaneGeometry(600,600), new ShaderMaterial({
-    vertexShader: 'varying vec2 floorXY; void main(){floorXY=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `varying vec2 floorXY; void main(){
-      float d=length(floorXY); float light=exp(-d*d/7200.);
-      float contact=exp(-max(d-19.,0.)*.47);
-      vec3 color=mix(vec3(.047,.062,.074),vec3(.16,.19,.20),light)*(1.-.48*contact);
-      gl_FragColor=vec4(color,1.);
+  rim(20.45,-2.56,-2.44,new MeshBasicMaterial({color:0x83e7de}))
+  rim(radius,-1.91,waterLevel,new MeshStandardMaterial({
+    color:0x65bfc9, emissive:0x245369, roughness:.34,
+  }))
+
+  // Screen-space colours keep the studio backdrop seamless even at low orbit angles.
+  const backdrop = new Mesh(new PlaneGeometry(2,2), new ShaderMaterial({
+    depthWrite: false,
+    vertexShader: `varying vec2 vUv;
+      void main(){vUv=uv;gl_Position=vec4(position.xy,1.,1.);}`,
+    fragmentShader: `varying vec2 vUv;
+      void main(){
+        vec3 sky=mix(vec3(.48,.62,.91),vec3(.89,.82,.98),vUv.x);
+        vec3 mist=mix(vec3(.55,.90,.91),vec3(.81,.87,1.),vUv.x);
+        vec3 color=mix(mist,sky,smoothstep(.0,1.,vUv.y));
+        color+=.12*exp(-5.*dot(vUv-.5,vUv-.5));
+        // Keep the reflected sky close to the rainy canal's original blue.
+        if(cameraPosition.y<0.) color=mix(vec3(.12,.21,.36),color,.20);
+        gl_FragColor=vec4(color,1.);
+        #include <colorspace_fragment>
+      }`,
+  }))
+  backdrop.frustumCulled = false
+  backdrop.renderOrder = -100
+  stand.add(backdrop)
+  const shadow = new Mesh(new PlaneGeometry(66,66), new ShaderMaterial({
+    transparent:true, depthWrite:false,
+    vertexShader: 'varying vec2 p; void main(){p=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: `varying vec2 p; void main(){
+      float d=max(length(p)-19.7,0.);
+      float alpha=.23*exp(-d*d*.052)+.24*exp(-d*1.2);
+      gl_FragColor=vec4(.052,.085,.21,alpha);
       #include <colorspace_fragment>
     }`,
   }))
-  floor.rotation.x = -Math.PI/2
-  floor.position.y = -3.36
-  stand.add(floor)
+  shadow.rotation.x = -Math.PI/2
+  shadow.position.y = -3.06
+  stand.add(shadow)
   return stand
 }
 
@@ -142,17 +157,27 @@ export function createSandtable(scene: Scene, renderer: WebGLRenderer, water: Me
   const destination = new Vector3(), destinationRotation = camera.quaternion.clone()
   const startPosition = new Vector3(), startRotation = camera.quaternion.clone()
   let elapsed = 0, duration = 0, startFov = 36
+  let returning = false, orbitRadius = 0, endFov = 36
+  let lift = 0, startLift = 0
+  const focus = new Vector3(), endFocus = new Vector3()
+  function beginMove() {
+    controls.enabled = false
+    elapsed = 0
+    duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1.05
+  }
   const tabletopFog = new Fog(0x879aab, 85, 200)
   function fitDistance() {
     const halfAngle = Math.atan(Math.tan(Math.PI / 10)*Math.min(1,camera.aspect))
-    return 21.1/Math.sin(halfAngle)
+    return 22.8/Math.sin(halfAngle)
   }
   return {
     camera,
     enter(from: PerspectiveCamera) {
       camera.aspect = from.aspect
       controls.reset()
-      controls.enabled = false
+      returning = false
+      lift = 0
+      beginMove()
       controls.target.copy(center)
       const distance = fitDistance()
       controls.maxDistance = distance * 1.65
@@ -164,18 +189,33 @@ export function createSandtable(scene: Scene, renderer: WebGLRenderer, water: Me
       startPosition.copy(from.position)
       startRotation.copy(from.quaternion)
       startFov = from.fov
-      elapsed = 0
-      duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1.05
+      camera.position.copy(startPosition)
+      camera.quaternion.copy(startRotation)
+      camera.fov = startFov
+      endFov = 36
       scene.fog = tabletopFog
-      scene.background = new Color(0x566670)
+      scene.background = new Color(0xdce6ff)
       water.geometry = waterDisc
       renderer.localClippingEnabled = true
       for (const m of materials.keys()) m.clippingPlanes = clip
       terrain.visible = true
       stand.visible = true
     },
+    returnTo(sceneCamera: PerspectiveCamera) {
+      // Anchor the orbit to the current view, including an interrupted entrance.
+      returning = true
+      startLift = lift
+      beginMove()
+      startPosition.copy(camera.position)
+      startRotation.copy(camera.quaternion)
+      startFov = camera.fov
+      orbitRadius = startPosition.distanceTo(center)
+      camera.getWorldDirection(focus).multiplyScalar(orbitRadius).add(startPosition)
+      sceneCamera.getWorldDirection(endFocus).multiplyScalar(2).add(sceneCamera.position)
+      destinationRotation.copy(sceneCamera.quaternion)
+      endFov = sceneCamera.fov
+    },
     leave() {
-      controls.enabled = false
       scene.background = originalBackground
       scene.fog = originalFog
       water.geometry = waterPlane
@@ -190,13 +230,24 @@ export function createSandtable(scene: Scene, renderer: WebGLRenderer, water: Me
       elapsed += dt
       if (!controls.enabled) {
         const t = duration ? MathUtils.smoothstep(elapsed / duration,0,1) : 1
-        camera.position.lerpVectors(startPosition,destination,t)
+        // Reserve space below the miniature for the floating toolbar.
+        lift = returning ? startLift * (1-t) : .09 * t
         camera.quaternion.slerpQuaternions(startRotation,destinationRotation,t)
-        camera.fov = MathUtils.lerp(startFov,36,t)
-        if (t === 1) controls.enabled = true
+        if (returning) {
+          // Swing around the model rather than cutting straight through its buildings.
+          const remaining = (1-t) ** 1.55
+          camera.position.set(0,0,MathUtils.lerp(2,orbitRadius,remaining))
+            .applyQuaternion(camera.quaternion).addScaledVector(focus,remaining)
+            .addScaledVector(endFocus,1-remaining)
+        } else {
+          camera.position.lerpVectors(startPosition,destination,t)
+          if (t === 1) controls.enabled = true
+        }
+        camera.fov = MathUtils.lerp(startFov,endFov,t)
       }
-      camera.updateProjectionMatrix()
+      camera.setViewOffset(aspect,1,0,lift,aspect,1)
       if (controls.enabled) controls.update()
+      return returning && elapsed >= duration
     },
   }
 }

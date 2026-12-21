@@ -1,0 +1,207 @@
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        KIND_CLUSTER = 'k8s-lab'
+        KUBE_CONTEXT = 'kind-k8s-lab'
+        KUBE_NAMESPACE = 'default'
+        DEPLOYMENT_NAME = 'rainy-corner'
+        CONTAINER_NAME = 'rainy-corner'
+        SERVICE_NAME = 'rainy-corner-service'
+    }
+
+    stages {
+        stage('CI') {
+            agent {
+                label 'docker-lab'
+            }
+
+            tools {
+                nodejs 'node-24'
+            }
+
+            stages {
+                stage('Checkout') {
+                    steps {
+                        retry(3) {
+                            checkout scm
+                        }
+
+                        script {
+                            env.SOURCE_COMMIT = sh(
+                                script: 'git rev-parse HEAD',
+                                returnStdout: true
+                            ).trim()
+
+                            env.IMAGE_NAME =
+                                "rainy-corner:k8s-${env.BUILD_NUMBER}-${env.SOURCE_COMMIT.take(8)}"
+
+                            currentBuild.description =
+                                "Commit: ${env.SOURCE_COMMIT.take(8)}"
+
+                            echo "Source commit: ${env.SOURCE_COMMIT}"
+                            echo "Docker image: ${env.IMAGE_NAME}"
+                        }
+                    }
+                }
+
+                stage('Install Dependencies') {
+                    steps {
+                        sh '''
+                            npm ci \
+                                --fetch-retries=3 \
+                                --fetch-retry-mintimeout=10000 \
+                                --fetch-retry-maxtimeout=60000
+                        '''
+                    }
+                }
+
+                stage('Test') {
+                    steps {
+                        sh 'npm test'
+                    }
+                }
+
+                stage('Build') {
+                    steps {
+                        sh 'npm run build'
+                    }
+                }
+
+                stage('Archive & Stash') {
+                    steps {
+                        writeFile file: 'build-info.txt', text: """\
+                            Git Commit: ${env.SOURCE_COMMIT}
+                            Jenkins Job: ${env.JOB_NAME}
+                            Jenkins Build: ${env.BUILD_NUMBER}
+                            Build URL: ${env.BUILD_URL}
+                            Docker Image: ${env.IMAGE_NAME}
+                        """.stripIndent()
+
+                        archiveArtifacts(
+                            artifacts: 'dist/**,Dockerfile,build-info.txt',
+                            fingerprint: true
+                        )
+
+                        stash(
+                            name: 'site-package',
+                            includes: 'dist/**,Dockerfile'
+                        )
+                    }
+                }
+            }
+        }
+
+        stage('CD') {
+            agent {
+                label 'k8s-deploy'
+            }
+
+            stages {
+                stage('Unstash') {
+                    steps {
+                        deleteDir()
+                        unstash 'site-package'
+
+                        sh '''
+                            ls -lah
+                            ls -lah dist
+                        '''
+                    }
+                }
+
+                stage('Build Docker Image') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            docker build -t "$IMAGE_NAME" .
+
+                            docker images "$IMAGE_NAME"
+                        '''
+                    }
+                }
+
+                stage('Load Image into kind') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            kind load docker-image "$IMAGE_NAME" \
+                                --name "$KIND_CLUSTER"
+                        '''
+                    }
+                }
+
+                stage('Deploy to Kubernetes') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            kubectl --context "$KUBE_CONTEXT" \
+                                -n "$KUBE_NAMESPACE" \
+                                set image deployment/"$DEPLOYMENT_NAME" \
+                                "$CONTAINER_NAME=$IMAGE_NAME"
+                        '''
+                    }
+                }
+
+                stage('Rollout Status') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            kubectl --context "$KUBE_CONTEXT" \
+                                -n "$KUBE_NAMESPACE" \
+                                rollout status deployment/"$DEPLOYMENT_NAME" \
+                                --timeout=180s
+
+                            kubectl --context "$KUBE_CONTEXT" \
+                                -n "$KUBE_NAMESPACE" \
+                                get deployment "$DEPLOYMENT_NAME" -o wide
+
+                            kubectl --context "$KUBE_CONTEXT" \
+                                -n "$KUBE_NAMESPACE" \
+                                get pods -l app=rainy-corner -o wide
+                        '''
+                    }
+                }
+
+                stage('Verify') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            for attempt in 1 2 3 4 5; do
+                                echo "Verification attempt: $attempt/5"
+
+                                if kubectl --context "$KUBE_CONTEXT" \
+                                    -n "$KUBE_NAMESPACE" \
+                                    exec nginx-demo -- \
+                                    wget -T 10 -qO- "http://$SERVICE_NAME/" \
+                                    > deployed-index.html \
+                                    && cmp dist/index.html deployed-index.html
+                                then
+                                    echo "Kubernetes deployment verification passed."
+                                    exit 0
+                                fi
+
+                                if [ "$attempt" -lt 5 ]; then
+                                    sleep 3
+                                fi
+                            done
+
+                            echo "Deployment verification failed after 5 attempts."
+                            exit 1
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

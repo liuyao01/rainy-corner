@@ -3,6 +3,8 @@ export function rainAudio() {
   let context: AudioContext | undefined
   let shelterFilter: BiquadFilterNode | undefined
   let level: GainNode | undefined
+  let master: GainNode | undefined
+  let volume = 1
   let enabled = true
   let indoor = false
   let resuming = false
@@ -23,7 +25,9 @@ export function rainAudio() {
       shelterFilter.Q.value = .55
       level = context.createGain()
       level.gain.value = 0
-      shelterFilter.connect(level).connect(context.destination)
+      master = context.createGain()
+      master.gain.value = volume
+      shelterFilter.connect(level).connect(master).connect(context.destination)
       const buffer = context.createBuffer(2, rate * 29, rate)
       const left = buffer.getChannelData(0), right = buffer.getChannelData(1)
       // Many overlapping, unpitched splashes spread across the canal.
@@ -66,6 +70,10 @@ export function rainAudio() {
   }
   return {
     start, shelter,
+    setVolume(value: number) {
+      volume = value
+      if (context && master) master.gain.setTargetAtTime(volume, context.currentTime, .025)
+    },
     meow(call: number) {
       if (!enabled || !context || !level || context.state !== 'running' || document.hidden) return
       const now = context.currentTime, length = call === 1 ? 1.03 : .87

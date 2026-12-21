@@ -1,3 +1,6 @@
+import { Vector3 } from 'three'
+
+export const counterLightPosition = new Vector3(.6, 1.76, -1.37)
 export interface Footprint { left: number; right: number; back: number; front: number }
 
 // Metres; the counter looks across +Z water and the glazed side faces -X.
